@@ -8,7 +8,7 @@ Windows 影视聚合客户端，支持 TVBox 配置订阅。当前桌面界面�
 
 | 项目 | 当前说明 |
 |---|---|
-| 版本 | **v0.1.11 · Rust 桌面版**，下载与发布状态以 [Releases](https://github.com/byqianye/crayon-shin-chan/releases) 为准 |
+| 版本 | **v0.1.12 · Rust 桌面版**，下载与发布状态以 [Releases](https://github.com/byqianye/crayon-shin-chan/releases) 为准 |
 | 平台 | Windows x64，需要 Microsoft Edge WebView2 Runtime |
 | 播放 | HLS、FLV / TS、DASH、普通 MP4；内置播放与外部播放器 |
 | 实时超分 | 自动、关闭、轻量、FSR 均衡、FSR 高画质；根据实际负载升降档 |
@@ -24,16 +24,20 @@ Windows 影视聚合客户端，支持 TVBox 配置订阅。当前桌面界面�
 
 ![v0.1.11 Rust 实机：播放器与实时超分菜单](shots/rust-player-sr.png)
 
-以上为 v0.1.11 Rust 界面截图，使用独立演示数据与本地 CMS 展示应用布局和操作入口；首页封面为自制示意，播放器素材为 Sintel 预告片，© Blender Foundation / durian.blender.org，按 [CC BY 3.0](https://durian.blender.org/sharing/) 署名使用。截图不代表所有配置源或线路可播放。开发验收与历史记录见 [Rust 文档](native-rust/README.md)，版本变化见 [CHANGELOG](CHANGELOG.md)，配置规范见 [功能框架](功能框架.txt)。
+以上三张为 v0.1.11 Rust 界面截图，使用独立演示数据与本地 CMS 展示应用布局和操作入口；首页封面为自制示意。下图为全屏修复后的 Rust / WebView2 实机画面，播放器覆盖整个显示器，保持原视频宽高比：
+
+![Windows 真全屏实机：隐藏标题栏、边框和任务栏](shots/rust-player-fullscreen.png)
+
+播放器素材为 Sintel 预告片，© Blender Foundation / durian.blender.org，按 [CC BY 3.0](https://durian.blender.org/sharing/) 署名使用。截图不代表所有配置源或线路可播放。开发验收与历史记录见 [Rust 文档](native-rust/README.md)，版本变化见 [CHANGELOG](CHANGELOG.md)，配置规范见 [功能框架](功能框架.txt)。
 
 ## 下载安装与升级
 
-从 [Releases](https://github.com/byqianye/crayon-shin-chan/releases) 下载同一版本的文件；v0.1.11 的文件命名如下：
+从 [Releases](https://github.com/byqianye/crayon-shin-chan/releases) 下载同一版本的文件；v0.1.12 的文件命名如下：
 
 | 文件 | 用途 |
 |---|---|
-| `CrayonShinChan-0.1.11-rust-x64.exe` | NSIS 安装版，提供桌面、开始菜单快捷方式与卸载入口 |
-| `CrayonShinChan-0.1.11-rust-x64.zip` | 免安装版，完整解压后运行 `crayon-rust.exe` |
+| `CrayonShinChan-0.1.12-rust-x64.exe` | NSIS 安装版，提供桌面、开始菜单快捷方式与卸载入口 |
+| `CrayonShinChan-0.1.12-rust-x64.zip` | 免安装版，完整解压后运行 `crayon-rust.exe` |
 | `SHA256SUMS-rust.txt` | 安装包与 ZIP 的 SHA256 校验值 |
 
 默认安装目录为 `%LOCALAPPDATA%\Programs\crayon-shin-chan-rust`，可在向导中改为当前用户可写目录。普通使用不需要安装 Rust、Node.js 或 Java；系统缺少 WebView2 Runtime 时，从 [Microsoft 官网](https://developer.microsoft.com/microsoft-edge/webview2/) 安装。程序尚未代码签名，Windows SmartScreen 可能显示发布者未知。
@@ -57,6 +61,8 @@ Windows 影视聚合客户端，支持 TVBox 配置订阅。当前桌面界面�
 5. AI 资料与画面总结仅在点击后向设置中的服务发送请求。画面总结发送抽取帧，不发送音轨或播放 URL；模型需支持图像输入，API Key 保存在本机设置中。
 
 首页和分类会先显示已完成的快源内容，再补齐其余结果。搜索支持有界并发、取消、同名影片合并与解说过滤；收藏、观看历史及首页继续观看使用本地数据。
+
+播放器最右侧「全屏」按钮会进入 Windows 真全屏；按 Esc 或再次点击退出，恢复原窗口大小与最大化状态。旁边的「网页全屏」仅铺满应用内容区。全屏仍保持片源宽高比，宽银幕影片在较高的屏幕上可能保留上下黑边。
 
 ## 实时超分与智能升降档
 
@@ -121,9 +127,9 @@ pnpm spider:runtime
 | `pnpm ci:check` | 本机 CI 约束检查 |
 | `pnpm icon:check` | 图标同步检查 |
 
-2026-11-29 开发验证中，130 项 Rust 测试通过，另 4 项需真实 mpv 或公网条件的测试显式忽略；关闭默认功能的完整回归、58 项 JavaScript 契约、45 项本机 CI 约束检查、fmt、all-targets check、严格 Clippy 和 debug 桌面构建通过。构建、GPU / WebView2 验收及打包命令详见 [Rust 文档](native-rust/README.md#构建与验证)。这些本机记录不等于本次 GitHub Actions、正式发布或安装验收已完成。
+2026-11-29 开发验证中，130 项 Rust 测试通过，另 4 项需真实 mpv 或公网条件的测试显式忽略；关闭默认功能的完整回归、60 项 JavaScript 契约、45 项本机 CI 约束检查、fmt、all-targets check、严格 Clippy 和 debug / release 桌面构建通过。构建、GPU / WebView2 验收及打包命令详见 [Rust 文档](native-rust/README.md#构建与验证)。这些本机记录不等于本次 GitHub Actions、正式发布或安装验收已完成。
 
-旧 `src/` 保留作功能、样式与数据契约对照；`pnpm dev:electron`、`pnpm typecheck`、`pnpm build`、`pnpm build:win:electron` 和 `pnpm build:win:lite` 属于 Electron 对照流程，不是 v0.1.11 发布目标。构建输出和依赖缓存不提交到 Git。
+旧 `src/` 保留作功能、样式与数据契约对照；`pnpm dev:electron`、`pnpm typecheck`、`pnpm build`、`pnpm build:win:electron` 和 `pnpm build:win:lite` 属于 Electron 对照流程，不是 v0.1.12 发布目标。构建输出和依赖缓存不提交到 Git。
 
 ## CI、发布与许可
 

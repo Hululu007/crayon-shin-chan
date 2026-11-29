@@ -6,6 +6,66 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 
+async function fullscreenSmoke(evaluate, send) {
+  const metrics = `(() => { const art = window.__crayonFullscreenSmoke?.art, rect = art?.template.$player.getBoundingClientRect(); return { fullscreen: !!document.fullscreenElement, playerFullscreen: !!art?.fullscreen, viewport: [innerWidth, innerHeight], screen: [screen.width, screen.height], player: rect && [rect.x, rect.y, rect.width, rect.height] } })()`
+  const wait = async (predicate, label) => {
+    const deadline = Date.now() + 6000
+    let value
+    do {
+      value = await evaluate(metrics)
+      if (predicate(value)) return value
+      await new Promise((resolve) => setTimeout(resolve, 60))
+    } while (Date.now() < deadline)
+    throw new Error(`${label}: ${JSON.stringify(value)}`)
+  }
+  const fullscreen = (value) => value.fullscreen && value.playerFullscreen && value.viewport.every((size, index) => Math.abs(size - value.screen[index]) <= 2) && value.player.every((size, index) => Math.abs(size - [0, 0, ...value.viewport][index]) <= 2)
+  const before = await evaluate(metrics)
+  assert.equal(before.fullscreen, false, 'Smoke must start in a window')
+  const restored = (value) => !value.fullscreen && value.viewport.every((size, index) => Math.abs(size - before.viewport[index]) <= 2)
+  const checks = []
+  try {
+    await evaluate(`(async () => {
+      const fixture = document.createElement('div'); fixture.id = 'crayon-fullscreen-smoke';
+      Object.assign(fixture.style, { position: 'fixed', left: '0', top: '0', width: '640px', height: '360px', zIndex: '2147483000' }); document.body.append(fixture);
+      const art = window.__crayonCreatePlayer({ id: fixture.id, session: fixture.id, kind: 'mp4', url: '', superResolution: 'off' });
+      const source = document.createElement('canvas'); source.width = 640; source.height = 360;
+      const painter = source.getContext('2d'); painter.fillStyle = '#2563eb'; painter.fillRect(0, 0, source.width, source.height);
+      const stream = source.captureStream(10);
+      window.__crayonFullscreenSmoke = { fixture, art, stream };
+      await Promise.resolve();
+      art.video.muted = true; art.video.srcObject = stream; await art.video.play();
+      if (!art.video.videoWidth || !Object.getOwnPropertyDescriptor(art, 'fullscreen')?.get) throw new Error('ArtPlayer fullscreen requires real loaded media');
+    })()`)
+    await evaluate(`window.__crayonFullscreenSmoke.art.template.$player.querySelector('.art-control-fullscreen').click()`)
+    checks.push({ name: 'fullscreen button covers the entire monitor', state: await wait(fullscreen, 'DOM fullscreen did not expand the native window') })
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 })
+    checks.push({ name: 'Escape exits fullscreen and restores window size', state: await wait(restored, 'Escape did not restore the window') })
+    await evaluate('window.__crayonFullscreenSmoke.art.fullscreen = true')
+    await wait(fullscreen, 'Repeated fullscreen entry failed')
+    await evaluate(`window.__crayonFullscreenSmoke.art.template.$player.querySelector('.art-control-fullscreen').click()`)
+    checks.push({ name: 'fullscreen button restores window size', state: await wait(restored, 'Fullscreen button did not restore the window') })
+    await evaluate('window.__crayonFullscreenSmoke.art.video.click(); window.__crayonFullscreenSmoke.art.video.click()')
+    checks.push({ name: 'double-click playback handler enters monitor fullscreen', state: await wait(fullscreen, 'Double-click did not enter fullscreen') })
+    await evaluate('window.__crayonFullscreenSmoke.art.fullscreen = false')
+    await wait(restored, 'Double-click fullscreen did not exit')
+    await evaluate('window.__crayonFullscreenSmoke.art.fullscreenWeb = true')
+    checks.push({ name: 'web fullscreen retains the normal native window', state: await wait((value) => restored(value) && value.player.every((size, index) => Math.abs(size - [0, 0, ...value.viewport][index]) <= 2), 'Web fullscreen changed native fullscreen') })
+    await evaluate('window.__crayonFullscreenSmoke.art.fullscreenWeb = false')
+    await evaluate('window.__crayonFullscreenSmoke.art.fullscreen = true')
+    await wait(fullscreen, 'Fullscreen entry before disposal failed')
+    await evaluate('window.__crayonFullscreenSmoke.art.destroy(false)')
+    checks.push({ name: 'player disposal exits native fullscreen', state: await wait(restored, 'Player disposal left the native window fullscreen') })
+    return { ok: true, before, checks }
+  } finally {
+    await evaluate(`(async () => {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      const state = window.__crayonFullscreenSmoke; state?.art.destroy(false); state?.stream.getTracks().forEach((track) => track.stop()); state?.fixture.remove();
+      delete window.__crayonFullscreenSmoke;
+    })()`)
+  }
+}
+
 // No source injection: all application globals come from the executable under test.
 async function rendererSmoke() {
   const result = { ok: false, checks: [], runtime: navigator.userAgent, events: [] }
@@ -176,7 +236,8 @@ async function rendererSmoke() {
 
 async function run() {
   const executable = process.argv[2] && path.resolve(process.argv[2])
-  if (!executable || process.argv.length !== 3) { console.error('Usage: node scripts/super-resolution-webview-smoke.mjs <new crayon-rust.exe>'); process.exitCode = 1; return }
+  const fullscreenOnly = process.argv[3] === '--fullscreen-only'
+  if (!executable || process.argv.length !== (fullscreenOnly ? 4 : 3)) { console.error('Usage: node scripts/super-resolution-webview-smoke.mjs <new crayon-rust.exe> [--fullscreen-only]'); process.exitCode = 1; return }
   await access(executable); await access(path.join(path.dirname(executable), 'WebView2Loader.dll'))
   const temporary = await mkdtemp(path.join(os.tmpdir(), 'crayon-sr-webview-')), resultPath = `${temporary}-result.json`
   const reservation = net.createServer(); await new Promise((resolve, reject) => { reservation.once('error', reject); reservation.listen(0, '127.0.0.1', resolve) }); const port = reservation.address().port; await new Promise((resolve) => reservation.close(resolve))
@@ -227,9 +288,10 @@ async function run() {
     await send('Runtime.enable'); await send('Page.enable'); await send('Page.bringToFront'); await send('Page.setWebLifecycleState', { state: 'active' })
     const globalsDeadline = Date.now() + 10000
     while (!await evaluate('Boolean(window.Artplayer && window.__crayonSRShaders && window.__crayonCreateSuperResolutionPolicy && window.__crayonAttachSuperResolution && window.__crayonCreatePlayer && window.__crayonPlayers && window.__crayonSend)')) { if (Date.now() > globalsDeadline) throw new Error('Embedded production globals absent in new exe'); await sleep(100) }
-    report.renderer = await evaluate(`(${rendererSmoke.toString()})()`, 125000)
+    report.fullscreen = await fullscreenSmoke(evaluate, send)
+    if (!fullscreenOnly) report.renderer = await evaluate(`(${rendererSmoke.toString()})()`, 125000)
     report.unexpectedPageErrors = report.pageErrors.filter((message) => !/The play\(\) request was interrupted/i.test(message))
-    report.ok = report.renderer?.ok === true && report.unexpectedPageErrors.length === 0
+    report.ok = report.fullscreen.ok && (fullscreenOnly || report.renderer?.ok === true) && report.unexpectedPageErrors.length === 0
   } catch (error) { report.error = { message: error?.message, stack: error?.stack } } finally {
     clearTimeout(watchdog); socket?.close(); rejectPending(new Error('Smoke finished'))
     try {
@@ -247,8 +309,8 @@ async function run() {
     } catch (error) { report.ok = false; report.cleanupError = { message: error?.message, stack: error?.stack } }
     report.stdout = stdout; report.stderr = stderr; report.finishedAt = new Date().toISOString(); await writeFile(resultPath, JSON.stringify(report, null, 2), 'utf8')
   }
-  console.log(JSON.stringify({ ok: report.ok, resultPath, error: report.error || report.renderer?.error || report.cleanupError, checks: report.renderer?.checks.map((item) => item.name), auto: report.renderer?.auto && { tiers: report.renderer.auto.tiers, reachedHigh: report.renderer.auto.reachedHigh, timerAvailable: report.renderer.auto.timerAvailable, completedGpuQueries: report.renderer.auto.completedGpuQueries, actualPasses: report.renderer.auto.actualPasses, first: report.renderer.auto.timeline[0], last: report.renderer.auto.timeline.at(-1) }, cleanup: report.cleanup }, null, 2))
-  console.log(report.ok ? `[PASS] isolated Rust/Dioxus/WebView2 lifecycle smoke and cleanup; automatic high tier observed: ${report.renderer.auto.reachedHigh}` : '[FAIL] isolated Rust/Dioxus/WebView2 super-resolution smoke; retained JSON has evidence'); process.exitCode = report.ok ? 0 : 1
+  console.log(JSON.stringify({ ok: report.ok, resultPath, error: report.error || report.renderer?.error || report.cleanupError, fullscreen: report.fullscreen, checks: report.renderer?.checks.map((item) => item.name), auto: report.renderer?.auto && { tiers: report.renderer.auto.tiers, reachedHigh: report.renderer.auto.reachedHigh, timerAvailable: report.renderer.auto.timerAvailable, completedGpuQueries: report.renderer.auto.completedGpuQueries, actualPasses: report.renderer.auto.actualPasses, first: report.renderer.auto.timeline[0], last: report.renderer.auto.timeline.at(-1) }, cleanup: report.cleanup }, null, 2))
+  console.log(report.ok ? `[PASS] isolated Rust/Dioxus/WebView2 fullscreen${fullscreenOnly ? '' : ' and super-resolution lifecycle'} smoke and cleanup` : '[FAIL] isolated Rust/Dioxus/WebView2 smoke; retained JSON has evidence'); process.exitCode = report.ok ? 0 : 1
 }
 
 await run()

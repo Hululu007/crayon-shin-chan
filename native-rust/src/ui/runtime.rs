@@ -7,7 +7,11 @@ use crate::{
     playback::Playback,
     sources::Sources,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use tokio::time::{Duration, timeout};
 
 pub(super) struct Services {
@@ -76,6 +80,32 @@ impl Services {
 }
 
 pub(super) fn install(mut ui: Ui) {
+    let desktop = dioxus::desktop::use_window();
+    let fullscreen_size = use_hook(|| Rc::new(Cell::new(None)));
+    let fullscreen_window = desktop.clone();
+    let fullscreen_restore = fullscreen_size.clone();
+    use_future(move || {
+        let window = fullscreen_window.clone();
+        let restore = fullscreen_restore.clone();
+        async move {
+            // WebView2 changes the DOM surface without expanding its host window.
+            let mut events = document::eval(FULLSCREEN_BRIDGE);
+            while let Ok(fullscreen) = events.recv::<bool>().await {
+                if fullscreen == window.fullscreen().is_some() {
+                    continue;
+                }
+                if fullscreen {
+                    restore.set(Some(
+                        window.inner_size().to_logical::<f64>(window.scale_factor()),
+                    ));
+                }
+                window.set_fullscreen(fullscreen);
+                if !fullscreen {
+                    restore.set(None);
+                }
+            }
+        }
+    });
     use_future(move || async move {
         let mut libraries = String::new();
         let shaders = format!(
@@ -162,7 +192,6 @@ pub(super) fn install(mut ui: Ui) {
             }
         }
     });
-    let desktop = dioxus::desktop::use_window();
     let close_svc = ui.backend();
     let close_window = desktop.clone();
     let closing = use_hook(|| Arc::new(AtomicBool::new(false)));
@@ -182,6 +211,9 @@ pub(super) fn install(mut ui: Ui) {
             let svc = close_svc.clone();
             svc.shutdown.cancel();
             let window = close_window.clone();
+            let size = fullscreen_size
+                .get()
+                .unwrap_or_else(|| window.inner_size().to_logical::<f64>(window.scale_factor()));
             spawn(async move {
                 let snapshot = document::eval(
                     "return Array.from(window.__crayonPlayers||[]).map(([session,art])=>({session,event:'destroy',position:art.currentTime,duration:art.duration,capturing:!!art.__capture}));",
@@ -203,7 +235,6 @@ pub(super) fn install(mut ui: Ui) {
                 if let Err(error) = svc.external.finish().await {
                     eprintln!("[mpv] 退出保存失败：{error:#}");
                 }
-                let size = window.inner_size().to_logical::<f64>(window.scale_factor());
                 if let Err(error) = svc
                     .store
                     .save_settings(&json!({"window":{"width":size.width,"height":size.height}}))
@@ -219,6 +250,13 @@ pub(super) fn install(mut ui: Ui) {
         }
     });
 }
+
+const FULLSCREEN_BRIDGE: &str = r#"
+const changed = () => dioxus.send(!!document.fullscreenElement);
+document.addEventListener('fullscreenchange', changed);
+changed();
+await new Promise(() => {});
+"#;
 
 #[component]
 pub(super) fn PlayerSurface(

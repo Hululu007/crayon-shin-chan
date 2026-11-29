@@ -1,6 +1,6 @@
 # Rust 桌面实现
 
-本文对应 **v0.1.11**：Rust / Dioxus 实现桌面界面与业务，WebView2 承载 ArtPlayer 和媒体适配脚本，独立 Java 宿主运行第三方 Spider。旧 `src/` 保留为 Electron 功能、样式与数据契约对照，Rust 发布包不含 Electron。
+本文对应 **v0.1.12**：Rust / Dioxus 实现桌面界面与业务，WebView2 承载 ArtPlayer 和媒体适配脚本，独立 Java 宿主运行第三方 Spider。旧 `src/` 保留为 Electron 功能、样式与数据契约对照，Rust 发布包不含 Electron。
 
 安装入口、配置使用和实机截图见 [根 README](../README.md)，版本历史见 [CHANGELOG](../CHANGELOG.md)。软件不提供或托管影视内容，请使用合法、可信且获授权的来源。下载与发布状态以 [Releases](https://github.com/byqianye/crayon-shin-chan/releases) 为准。
 
@@ -113,9 +113,10 @@ pnpm ci:check
 ```powershell
 node scripts/super-resolution-gpu-smoke.mjs
 node scripts/super-resolution-webview-smoke.mjs <新构建的crayon-rust.exe>
+node scripts/super-resolution-webview-smoke.mjs <新构建的crayon-rust.exe> --fullscreen-only
 ```
 
-GPU smoke 使用隔离 Electron 窗口和合成视频验证 shader、像素、布局与资源回收，其中均衡和高档使用固定档位夹具，不能据此认定自动策略已升档。WebView2 smoke 运行真实 Rust exe 内嵌代码、独立数据目录和随机调试端口，验证解码、自动策略、菜单、故障回退和销毁，结果 JSON 写入 TEMP；两者都不代表完整硬件或公网片源矩阵。
+GPU smoke 使用隔离 Electron 窗口和合成视频验证 shader、像素、布局与资源回收，其中均衡和高档使用固定档位夹具，不能据此认定自动策略已升档。WebView2 smoke 运行真实 Rust exe 内嵌代码、独立数据目录和随机调试端口，验证全屏、解码、自动策略、菜单、故障回退和销毁，结果 JSON 写入 TEMP；`--fullscreen-only` 只执行全屏回归。两者都不代表完整硬件或公网片源矩阵。
 
 ## 开发验收（2026-11-29）
 
@@ -123,9 +124,9 @@ GPU smoke 使用隔离 Electron 窗口和合成视频验证 shader、像素、�
 |---|---|
 | Rust desktop 测试 | 130 项通过，另 4 项需真实 mpv 或公网条件的测试显式忽略 |
 | 关闭默认功能 | 完整回归通过 |
-| JavaScript 契约 | 共 58 项：bridge 17、policy 22、renderer 19 |
+| JavaScript 契约 | 共 60 项：bridge 19、policy 22、renderer 19 |
 | CI 约束 | 本机 45 项通过 |
-| Rust 静态与构建 | fmt、all-targets check、严格 Clippy、debug desktop 构建通过 |
+| Rust 静态与构建 | fmt、all-targets check、严格 Clippy、debug / release desktop 构建通过 |
 
 这些是开发验证记录，不代表本次 GitHub Actions、正式安装或 Release 已完成；发布状态需查看对应提交与发布页面。
 
@@ -143,7 +144,13 @@ GPU smoke 使用隔离 Electron 窗口和合成视频验证 shader、像素、�
 
 五档菜单、暂停 / 关闭 / 恢复、同 session 替换、旧事件隔离和重复销毁通过。真实 `WEBGL_lose_context` 后 canvas 隐藏、原因记录为 `gpu-context-lost`，原视频继续且未新增 bridge 媒体错误；页面异常为 0。GPU 资源、帧回调、测试进程、调试端口与独立 profile 均已回收。
 
-本次样本仅证明该机合成视频的解码、自动策略与回退流程，不能推及全部影视片源、硬件、长时间播放或主观画质。系统原生 PiP / 全屏、低性能硬件、完整编码与公网矩阵仍需另行验收。历史 Electron 对照测试不能替代 Rust 窗口验收。
+以上超分样本记录来自 v0.1.11，仅证明该机合成视频的解码、自动策略与回退流程，不能推及全部影视片源、硬件、长时间播放或主观画质。系统原生 PiP、低性能硬件、完整编码与公网矩阵仍需另行验收。历史 Electron 对照测试不能替代 Rust 窗口验收。
+
+v0.1.12 的全屏使用独立根级 `fullscreenchange → Dioxus → set_fullscreen` 通道，与媒体 session 事件分离。Windows 由 Tao 保存和恢复窗口位置、尺寸及最大化状态；销毁只退出当前播放器所属的 DOM 全屏。关闭窗口时在异步保存之前捕获进入全屏前的尺寸。
+
+2026-11-29 本机真实 WebView2 回归：全屏内容从 1440×900 扩至当前屏幕 1707×1067（CSS 像素）；全屏按钮、Esc、双击播放处理、网页全屏边界和销毁退出均通过。另以 Sintel 本机视频和 Windows UI 验证标题栏、边框、任务栏消失，最大化→全屏→Esc 保持最大化，Alt+F4 全屏关窗保存原来的 1706.67×996 窗口尺寸并退出进程。全屏截图见根 README；未验证多显示器切换和所有 DPI 组合。
+
+最终 v0.1.12 release 构建重跑全屏及超分完整 WebView2 回归通过。40 秒自动策略观察记录到轻量、关闭和均衡档，最终稳定在均衡档，未观察到自动升至高画质；GPU 查询完成 190 次，页面异常为 0，测试进程、随机调试端口和独立数据目录均已回收。
 
 ## Windows 发布包
 
@@ -151,14 +158,14 @@ GPU smoke 使用隔离 Electron 窗口和合成视频验证 shader、像素、�
 
 ```powershell
 pnpm package:rust
-node scripts/release-check.mjs --rust --version 0.1.11 --write-checksums
-node scripts/release-notes.mjs --rust --version 0.1.11 --write
+node scripts/release-check.mjs --rust --version 0.1.12 --write-checksums
+node scripts/release-notes.mjs --rust --version 0.1.12 --write
 ```
 
 `release/rust/` 的发布资产为：
 
-- `CrayonShinChan-0.1.11-rust-x64.exe`
-- `CrayonShinChan-0.1.11-rust-x64.zip`
+- `CrayonShinChan-0.1.12-rust-x64.exe`
+- `CrayonShinChan-0.1.12-rust-x64.zip`
 - `SHA256SUMS-rust.txt`
 
 包内包含 exe、GNU 加载器、图标、完整 Spider 运行时、第三方许可、`version.json` 与逐文件 `FILES.sha256`，排除用户 `data/` 和 Electron。发布说明由脚本生成；验证脚本检查版本、文件清单、运行时和许可。

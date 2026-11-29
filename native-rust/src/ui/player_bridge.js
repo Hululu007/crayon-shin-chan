@@ -155,6 +155,9 @@ window.__crayonCreatePlayer = function createPlayer(cfg) {
   art = new window.Artplayer({ container, url: cfg.url, type: 'crayon', customType: { crayon: custom }, isLive: !!cfg.live, autoplay: true, volume: 0.8, pip: true, fullscreen: true, fullscreenWeb: true, setting: true, hotkey: true, playbackRate: !cfg.live, aspectRatio: true, miniProgressBar: true, airplay: true, theme: cfg.accent || '#2563EB', lang: 'zh-CN', moreVideoAttr: { crossOrigin: 'anonymous' } })
   art.__emit = emit
   players.set(cfg.session, art)
+  cleanups.push(() => {
+    if (document.fullscreenElement && art.template.$player.contains(document.fullscreenElement)) return document.exitFullscreen()
+  })
   // ArtPlayer resets the element before its destroy event, so snapshot progress first.
   const destroy = art.destroy.bind(art)
   art.destroy = (...args) => { if (!disposed) { dispose(); destroy(...args) } }

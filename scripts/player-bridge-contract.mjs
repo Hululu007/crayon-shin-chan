@@ -27,6 +27,7 @@ function harness({ pendingAttach = false, supportedHls = false, superResolution 
   class Artplayer {
     constructor(options) {
       this.options = options
+      this.template = { $player: { contains: (element) => element === this.template.$player || element === this.video } }
       this.listeners = new Map()
       this.video = { src: '', error: null, canPlayType: () => '', currentTime: 0, duration: 120 }
       this.currentTime = 0
@@ -164,6 +165,35 @@ test('detected FLV without an extension reaches mpegts and keeps playback events
   assert.equal(h.events.at(-1).session, 'session')
   assert.equal(art.options.volume, 0.8)
   art.destroy(false)
+})
+
+test('destroy exits its own fullscreen once without changing another player fullscreen', async () => {
+  const h = harness()
+  let exits = 0
+  h.context.document.exitFullscreen = () => { exits++; h.context.document.fullscreenElement = null; return Promise.resolve() }
+  const old = h.create('mp4', 'old')
+  const current = h.create('mp4', 'current')
+  h.context.document.fullscreenElement = current.template.$player
+  old.destroy(false)
+  assert.equal(exits, 0)
+  assert.equal(h.context.document.fullscreenElement, current.template.$player)
+  current.destroy(false); current.destroy(false)
+  await flush()
+  assert.equal(exits, 1)
+  assert.equal(h.context.document.fullscreenElement, null)
+  assert.equal(current.__cleanupError, undefined)
+})
+
+test('fullscreen cleanup rejection is observable and does not block remaining teardown', async () => {
+  const h = harness({ superResolution: true })
+  const art = h.create('mp4')
+  h.context.document.fullscreenElement = art.video
+  h.context.document.exitFullscreen = () => Promise.reject(new Error('fixture exit denied'))
+  art.destroy(false)
+  await flush()
+  assert.ok(art.__cleanupError)
+  assert.equal(h.effects[0].destroyCalls, 1)
+  assert.equal(h.context.__crayonPlayers.has('session'), false)
 })
 
 test('raw MPEG-TS uses transmuxing, while MP4 and unknown use the native element', async () => {

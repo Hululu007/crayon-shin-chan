@@ -8,7 +8,7 @@ on:
       version:
         description: Rust release version without the v prefix
         required: true
-        default: 0.1.11
+        default: 0.1.12
 
 concurrency:
   group: release-${{ github.ref }}
