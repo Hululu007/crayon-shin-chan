@@ -66,6 +66,11 @@ try {
     $taskNotices.Add('Third-party components distributed with Crayon Shin Chan (Rust).')
     $taskNotices.Add('Java runtime notices: spider-host/runtime/legal. Jar notices: licenses/java.')
     $taskNotices.Add('Microsoft Edge WebView2 Runtime is a separately installed system requirement.')
+    foreach ($taskLicense in @('FidelityFX-FSR.txt', 'SharpView.txt')) {
+        Copy-Item -LiteralPath (Join-Path $taskRoot "licenses/$taskLicense") -Destination $taskLicenses
+    }
+    $taskNotices.Add('FSR 1 shaders: AMD FidelityFX FSR and SharpView (MIT). See licenses/FidelityFX-FSR.txt and licenses/SharpView.txt.')
+    $taskNotices.Add('SharpView shader source: skateddu/sharpview-fsr-video-upscaler, commit e5e7b56755d123c076ce1c6eb0605721f0027c48.')
     foreach ($taskPackage in ($taskMetadata.packages | Sort-Object name, version)) {
         if ($taskPackage.name -eq 'crayon-rust') { continue }
         $taskNotices.Add("Rust: $($taskPackage.name) $($taskPackage.version) | $($taskPackage.license) | $($taskPackage.repository)")

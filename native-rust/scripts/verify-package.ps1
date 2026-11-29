@@ -22,6 +22,9 @@ try {
     foreach ($taskRequiredPattern in @('^spider-host/dex-tools/.+/d2j-dex2jar\.bat$', '^spider-host/unidbg-libs/.+\.jar$', '^spider-host/unidbg-out/.+\.class$', '^spider-host/runtime/legal/.+', '^licenses/.+')) {
         if (-not ($taskNames.Keys -match $taskRequiredPattern)) { throw "Incomplete payload: $taskRequiredPattern" }
     }
+    foreach ($taskLicense in @('FidelityFX-FSR.txt', 'SharpView.txt')) {
+        if (-not $taskNames.ContainsKey("licenses/$taskLicense")) { throw "Missing shader license: $taskLicense" }
+    }
     $taskReader = New-Object IO.StreamReader($taskNames['version.json'].Open())
     try { $taskInfo = $taskReader.ReadToEnd() | ConvertFrom-Json } finally { $taskReader.Dispose() }
     if ($taskInfo.version -ne $Version -or $taskInfo.runtime -ne 'rust-webview2' -or $taskInfo.architecture -ne 'x64' -or $taskInfo.spider -ne $true) { throw 'Package version/runtime mismatch' }

@@ -63,6 +63,11 @@ check('Rust 打包独立验证 ZIP 内容', /verify-package\.ps1/.test(rustPacka
 check('提供精简版打包脚本', /electron-builder\.lite\.yml/.test(packageJson.scripts['build:win:lite'] ?? ''))
 check('发布资产完整性包含 Rust 安装包、ZIP 与校验清单', /rust-x64\.exe/.test(release) && /rust-x64\.zip/.test(release) && /SHA256SUMS-rust\.txt/.test(release) && /foreach \(\$file in \$files\)/.test(release))
 check('CI 包含 Rust 格式、静态检查与回归', /cargo fmt/.test(ci) && /cargo clippy/.test(ci) && /cargo test/.test(ci) && /--no-default-features/.test(ci))
+for (const name of ['player-bridge-contract', 'super-resolution-policy-contract', 'super-resolution-render-contract']) {
+  check(`CI 运行 ${name}`, ci.includes(`node scripts/${name}.mjs`))
+  check(`发布前运行 ${name}`, release.includes(`node scripts/${name}.mjs`))
+}
+check('Rust 打包包含 FSR 与 SharpView 许可', rustPackager.includes('FidelityFX-FSR.txt') && rustPackager.includes('SharpView.txt'))
 check('真实 Spider 矩阵由定时任务触发', /schedule:/.test(live) && /spider-matrix\.mjs/.test(live))
 check('真实 Spider 矩阵报告作为 artifact 保存', /upload-artifact@v4/.test(live) && /spider-reports\//.test(live))
 

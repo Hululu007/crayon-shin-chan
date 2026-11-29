@@ -158,6 +158,34 @@ window.__crayonCreatePlayer = function createPlayer(cfg) {
   // ArtPlayer resets the element before its destroy event, so snapshot progress first.
   const destroy = art.destroy.bind(art)
   art.destroy = (...args) => { if (!disposed) { dispose(); destroy(...args) } }
+  if (window.__crayonAttachSuperResolution) {
+    const labels = { off: '原画', low: '轻量', balanced: 'FSR 均衡', high: 'FSR 高画质' }
+    let mode = cfg.superResolution || 'auto'
+    let tooltip = '自动测量性能'
+    let sr
+    const menu = () => ({
+      name: 'crayon-super-resolution', html: '实时超分', tooltip, width: 250,
+      selector: [['auto', '自动（推荐）'], ['off', '关闭'], ['low', '轻量放大'], ['balanced', 'FSR 均衡'], ['high', 'FSR 高画质']].map(([value, html]) => ({ value, html, default: value === mode })),
+      onSelect: (item) => { mode = item.value; sr?.setMode(mode); return tooltip },
+    })
+    try {
+      sr = window.__crayonAttachSuperResolution(art, {
+        mode, shaders: window.__crayonSRShaders, isCurrent: current,
+        onStatus: (status) => {
+          if (!current()) return
+          art.__superResolutionStatus = status
+          tooltip = `${mode === 'auto' ? '自动 · ' : ''}${labels[status.tier] || '原画'}`
+          if (current() && art.setting.find('crayon-super-resolution')) art.setting.update(menu())
+        },
+      })
+      art.setting.add(menu())
+      art.__superResolution = sr
+      cleanups.push(() => sr.destroy())
+    } catch {
+      sr?.destroy()
+      art.__superResolutionStatus = { tier: 'off', reason: 'initialization-failed' }
+    }
+  }
   for (const event of ['loadedmetadata', 'durationchange', 'canplay', 'playing', 'timeupdate', 'pause', 'ended']) listen(art, `video:${event}`, () => emit(event))
   listen(art, 'video:error', () => {
     const code = art.video.error?.code

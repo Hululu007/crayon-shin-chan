@@ -1,18 +1,26 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import test from 'node:test'
+import { after, test as nodeTest } from 'node:test'
 import vm from 'node:vm'
 
 const source = await readFile(new URL('../native-rust/src/ui/player_bridge.js', import.meta.url), 'utf8')
+let failures = 0
+let checks = 0
+const test = (name, run) => nodeTest(name, async () => {
+  checks++
+  try { await run() } catch (error) { failures++; throw error }
+})
+after(() => { if (!failures) console.log(`[PASS] player bridge: ${checks} contracts`) })
 
 const flush = async () => {
   for (let i = 0; i < 6; i++) await Promise.resolve()
 }
 
-function harness({ pendingAttach = false, supportedHls = false } = {}) {
+function harness({ pendingAttach = false, supportedHls = false, superResolution = false, attachFailure = false, settingFailure = false } = {}) {
   const events = []
   const engines = []
   const players = []
+  const effects = []
   const container = { isConnected: true, innerHTML: '' }
   let finishAttach
   const attach = pendingAttach ? new Promise((resolve) => { finishAttach = resolve }) : Promise.resolve()
@@ -27,7 +35,10 @@ function harness({ pendingAttach = false, supportedHls = false } = {}) {
       this.settings = new Map()
       this.setting = {
         find: (name) => this.settings.get(name),
-        add: (value) => this.settings.set(value.name, value),
+        add: (value) => {
+          if (settingFailure && value.name === 'crayon-super-resolution') throw new Error('fixture menu registration failed')
+          return this.settings.set(value.name, value)
+        },
         update: (value) => this.settings.set(value.name, value),
         remove: (name) => this.settings.delete(name),
       }
@@ -116,14 +127,28 @@ function harness({ pendingAttach = false, supportedHls = false } = {}) {
     __crayonPlayers: new Map(),
     __crayonSend: (event) => events.push(event),
   }
+  if (superResolution) {
+    context.__crayonSRShaders = { easu: 'fixture-easu', rcas: 'fixture-rcas' }
+    context.__crayonAttachSuperResolution = (art, options) => {
+      const effect = { art, options, modes: [], destroyCalls: 0 }
+      effects.push(effect)
+      if (attachFailure) throw new Error('fixture renderer initialization failed')
+      effect.controller = {
+        setMode: (mode) => { effect.modes.push(mode) },
+        destroy: () => { effect.destroyCalls++ },
+      }
+      return effect.controller
+    }
+  }
   context.window = context
   vm.runInNewContext(source, context, { filename: 'player_bridge.js' })
-  const create = (kind, session = 'session') => context.__crayonCreatePlayer({
+  const create = (kind, session = 'session', config = {}) => context.__crayonCreatePlayer({
     session, id: `player-${session}`, kind, live: false,
     url: 'http://127.0.0.1:12345/token/media?url=https%3A%2F%2Ffixture.invalid%2Fwatch',
     sourceUrl: 'https://fixture.invalid/watch',
+    ...config,
   })
-  return { create, context, events, engines, players, container, finishAttach }
+  return { create, context, events, engines, players, effects, container, finishAttach }
 }
 
 test('detected FLV without an extension reaches mpegts and keeps playback events', async () => {
@@ -304,4 +329,119 @@ test('HTML and unsupported MSE fail clearly instead of pretending to play', asyn
   assert.equal(flv.events.at(-1).errorCategory, 'capability')
   assert.equal(flv.engines.length, 0)
   unsupported.destroy(false)
+})
+
+test('super-resolution attachment receives the active player, configured mode and shared shaders', async () => {
+  const h = harness({ superResolution: true })
+  const art = await h.create('mp4', 'sr', { superResolution: 'balanced' })
+  await flush()
+  assert.equal(h.effects.length, 1)
+  const effect = h.effects[0]
+  assert.equal(effect.art, art)
+  assert.equal(effect.options.mode, 'balanced')
+  assert.equal(effect.options.shaders, h.context.__crayonSRShaders)
+  assert.equal(typeof effect.options.onStatus, 'function')
+  assert.equal(effect.options.isCurrent(), true)
+  assert.equal(art.__superResolution, effect.controller)
+  assert.equal(art.video.src, art.options.url)
+  art.destroy(false)
+})
+
+test('super-resolution menu exposes five distinct modes and forwards each selection', async () => {
+  const h = harness({ superResolution: true })
+  const art = await h.create('mp4')
+  await flush()
+  const effect = h.effects[0]
+  assert.equal(effect.options.mode, 'auto')
+  let menu = art.settings.get('crayon-super-resolution')
+  assert.deepEqual(Array.from(menu.selector, (item) => item.value), ['auto', 'off', 'low', 'balanced', 'high'])
+  assert.equal(menu.selector.find((item) => item.default).value, 'auto')
+  for (const mode of ['off', 'low', 'balanced', 'high', 'auto']) {
+    const selected = menu.selector.find((item) => item.value === mode)
+    assert.equal(typeof menu.onSelect(selected), 'string')
+    assert.equal(effect.modes.at(-1), mode)
+    effect.options.onStatus({ mode, tier: mode === 'auto' ? 'balanced' : mode, reason: 'fixture' })
+    menu = art.settings.get('crayon-super-resolution')
+    assert.equal(menu.selector.filter((item) => item.default).length, 1)
+    assert.equal(menu.selector.find((item) => item.default).value, mode)
+  }
+  assert.ok(menu.tooltip.includes('自动'))
+  assert.ok(menu.tooltip.includes('FSR 均衡'))
+  art.destroy(false)
+})
+
+test('super-resolution teardown executes once during same-session replacement and repeated destruction', async () => {
+  const h = harness({ superResolution: true })
+  const old = await h.create('mp4')
+  const next = await h.create('mp4')
+  await flush()
+  assert.equal(h.effects[0].destroyCalls, 1)
+  assert.equal(h.effects[0].options.isCurrent(), false)
+  old.destroy(false)
+  next.destroy(false); next.destroy(false)
+  assert.equal(h.effects[0].destroyCalls, 1)
+  assert.equal(h.effects[1].destroyCalls, 1)
+  assert.equal(h.effects[1].options.isCurrent(), false)
+})
+
+test('late super-resolution status from an old session cannot mutate state or publish after replacement', async () => {
+  const h = harness({ superResolution: true })
+  const old = await h.create('mp4', 'old')
+  const oldEffect = h.effects[0]
+  const initialStatus = { mode: 'auto', tier: 'low', reason: 'initial' }
+  oldEffect.options.onStatus(initialStatus)
+  const oldMenu = old.settings.get('crayon-super-resolution')
+  const next = await h.create('mp4', 'next')
+  await flush()
+  const beforeEvents = h.events.length
+  assert.equal(oldEffect.options.isCurrent(), false)
+  assert.equal(h.effects[1].options.isCurrent(), true)
+  oldEffect.options.onStatus({ mode: 'auto', tier: 'high', reason: 'late' })
+  assert.equal(old.__superResolutionStatus, initialStatus)
+  assert.equal(old.settings.get('crayon-super-resolution'), oldMenu)
+  assert.equal(next.__superResolutionStatus, undefined)
+  assert.equal(h.events.length, beforeEvents)
+  old.destroy(false); next.destroy(false)
+  oldEffect.options.onStatus({ tier: 'balanced', reason: 'after-destroy' })
+  assert.equal(old.__superResolutionStatus, initialStatus)
+})
+
+test('renderer initialization failure retains native playback and never becomes a media error', async () => {
+  const h = harness({ superResolution: true, attachFailure: true })
+  const art = await h.create('mp4')
+  await flush()
+  assert.equal(art.__superResolutionStatus.tier, 'off')
+  assert.equal(art.__superResolutionStatus.reason, 'initialization-failed')
+  assert.equal(art.settings.has('crayon-super-resolution'), false)
+  assert.equal(art.video.src, art.options.url)
+  assert.equal(art.isDestroy, undefined)
+  art.currentTime = 7; art.emit('video:playing')
+  assert.equal(h.events.at(-1).event, 'playing')
+  assert.equal(h.events.at(-1).position, 7)
+  assert.equal(h.events.filter((event) => event.event === 'error' || event.event === 'hlsError').length, 0)
+  art.destroy(false)
+  assert.equal(h.effects[0].destroyCalls, 0)
+})
+
+test('menu registration failure tears down the effect once while native playback stays healthy', async () => {
+  const h = harness({ superResolution: true, settingFailure: true })
+  const art = await h.create('mp4')
+  await flush()
+  assert.equal(art.__superResolutionStatus.tier, 'off')
+  assert.equal(h.effects[0].destroyCalls, 1)
+  assert.equal(art.video.src, art.options.url)
+  assert.equal(h.events.some((event) => event.event === 'error' || event.event === 'hlsError'), false)
+  art.destroy(false); art.destroy(false)
+  assert.equal(h.effects[0].destroyCalls, 1)
+})
+
+test('an unavailable super-resolution factory preserves ordinary media playback without extra settings', async () => {
+  const h = harness()
+  const art = await h.create('mp4', 'native', { superResolution: 'high' })
+  await flush()
+  assert.equal(art.video.src, art.options.url)
+  assert.equal(art.settings.has('crayon-super-resolution'), false)
+  assert.equal(art.__superResolution, undefined)
+  assert.equal(h.events.some((event) => event.event === 'error'), false)
+  art.destroy(false)
 })

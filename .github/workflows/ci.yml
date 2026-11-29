@@ -191,6 +191,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
+          node scripts/player-bridge-contract.mjs
+          node scripts/super-resolution-policy-contract.mjs
+          node scripts/super-resolution-render-contract.mjs
           cargo fmt --manifest-path native-rust/Cargo.toml -- --check
           cargo check --locked --manifest-path native-rust/Cargo.toml --all-targets
           cargo clippy --locked --manifest-path native-rust/Cargo.toml --all-targets -- -D warnings

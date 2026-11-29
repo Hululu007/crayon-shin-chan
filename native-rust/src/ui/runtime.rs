@@ -78,11 +78,18 @@ impl Services {
 pub(super) fn install(mut ui: Ui) {
     use_future(move || async move {
         let mut libraries = String::new();
+        let shaders = format!(
+            "window.__crayonSRShaders={};",
+            json!({"easu":SR_EASU,"rcas":SR_RCAS})
+        );
         for (global, source) in [
             ("Artplayer", ARTPLAYER),
             ("Hls", HLS),
             ("mpegts", MPEGTS),
             ("shaka", SHAKA),
+            ("__crayonSRShaders", shaders.as_str()),
+            ("__crayonCreateSuperResolutionPolicy", SR_POLICY),
+            ("__crayonAttachSuperResolution", SR_RENDERER),
             ("__crayonCreatePlayer", PLAYER_ADAPTERS),
         ] {
             libraries.push_str(&format!(
@@ -257,7 +264,7 @@ pub(super) fn PlayerSurface(
                 Err(error) => { ui.player_event.set(json!({"session":session,"event":"error","at":now(),"error":error.to_string()})); ui.notify(format!("{error:#}"), "danger"); return; }
             };
             if cancel.is_cancelled() { return; }
-            let config = json!({"session":session,"id":id,"url":proxy,"sourceUrl":address,"kind":kind,"live":live,"accent":ui.settings.peek()["accent"]});
+            let config = json!({"session":session,"id":id,"url":proxy,"sourceUrl":address,"kind":kind,"live":live,"accent":ui.settings.peek()["accent"],"superResolution":ui.settings.peek()["superResolution"]});
             let mut eval = document::eval(PLAYER_BRIDGE);
             if let Err(error) = eval.send(config) { ui.notify(format!("播放器初始化失败：{error}"), "danger"); return; }
             match eval.recv::<Value>().await {

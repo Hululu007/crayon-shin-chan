@@ -14,10 +14,44 @@ fn existing_json_unknown_fields_and_unicode_are_preserved() {
     assert_eq!(settings["accent"], "#123456");
     assert_eq!(settings["future"]["名称"], "中文路径");
     assert_eq!(settings["concurrency"], 8);
+    assert_eq!(settings["superResolution"], "auto");
     store
         .save_settings(&json!({"ai": {"model": "custom"}}))
         .unwrap();
     assert_eq!(store.settings().unwrap()["ai"]["baseUrl"], "");
+}
+
+#[test]
+fn super_resolution_modes_round_trip_and_invalid_patches_do_not_replace_settings() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path()).unwrap();
+    for mode in ["off", "low", "balanced", "high", "auto"] {
+        store
+            .save_settings(&json!({"superResolution": mode}))
+            .unwrap();
+        let reopened = Store::open(temp.path()).unwrap();
+        assert_eq!(reopened.settings().unwrap()["superResolution"], mode);
+    }
+    assert!(
+        store
+            .save_settings(&json!({"superResolution": "ultra"}))
+            .is_err()
+    );
+    assert!(
+        store
+            .save_settings(&json!({"superResolution": null}))
+            .is_err()
+    );
+    assert_eq!(store.settings().unwrap()["superResolution"], "auto");
+    store
+        .write(
+            "settings",
+            &json!({"superResolution": 42, "accent": "#123456"}),
+        )
+        .unwrap();
+    let restored = store.settings().unwrap();
+    assert_eq!(restored["superResolution"], "auto");
+    assert_eq!(restored["accent"], "#123456");
 }
 
 #[test]

@@ -31,6 +31,10 @@ const ARTPLAYER: &str = include_str!("../../node_modules/artplayer/dist/artplaye
 const HLS: &str = include_str!("../../node_modules/hls.js/dist/hls.min.js");
 const MPEGTS: &str = include_str!("../../node_modules/mpegts.js/dist/mpegts.js");
 const SHAKA: &str = include_str!("../../node_modules/shaka-player/dist/shaka-player.compiled.js");
+const SR_POLICY: &str = include_str!("ui/super_resolution_policy.js");
+const SR_RENDERER: &str = include_str!("ui/super_resolution.js");
+const SR_EASU: &str = include_str!("ui/shaders/easu.frag.glsl");
+const SR_RCAS: &str = include_str!("ui/shaders/rcas.frag.glsl");
 const PLAYER_ADAPTERS: &str = include_str!("ui/player_bridge.js");
 const ICON: &[u8] = include_bytes!("../../build/icon.png");
 

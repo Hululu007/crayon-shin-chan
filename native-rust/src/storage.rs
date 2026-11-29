@@ -20,6 +20,13 @@ struct Cached {
     dirty: bool,
 }
 
+fn valid_super_resolution(value: &Value) -> bool {
+    matches!(
+        value.as_str(),
+        Some("auto" | "off" | "low" | "balanced" | "high")
+    )
+}
+
 impl Store {
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         fs::create_dir_all(root.as_ref()).context("无法创建用户数据目录")?;
@@ -173,14 +180,22 @@ impl Store {
     }
 
     pub fn settings(&self) -> Result<Value> {
-        let mut defaults = json!({"concurrency":8,"timeout":20,"userAgent":crate::http::DEFAULT_UA,"accent":"#2563EB","density":"compact","sidebarCollapsed":false,"filterCommentary":true,"externalPlayer":{"command":"","args":["{url}"],"prefer":["PotPlayer","mpv","VLC"]},"window":{"width":1440,"height":900},"ai":{"apiKey":"","model":"deepseek-flash","baseUrl":""}});
+        let mut defaults = json!({"concurrency":8,"timeout":20,"userAgent":crate::http::DEFAULT_UA,"accent":"#2563EB","density":"compact","sidebarCollapsed":false,"filterCommentary":true,"superResolution":"auto","externalPlayer":{"command":"","args":["{url}"],"prefer":["PotPlayer","mpv","VLC"]},"window":{"width":1440,"height":900},"ai":{"apiKey":"","model":"deepseek-flash","baseUrl":""}});
         merge(&mut defaults, &self.read("settings", json!({}))?);
+        if !valid_super_resolution(&defaults["superResolution"]) {
+            defaults["superResolution"] = json!("auto");
+        }
         Ok(defaults)
     }
 
     pub fn save_settings(&self, patch: &Value) -> Result<Value> {
         if !patch.is_object() {
             bail!("设置必须为对象");
+        }
+        if let Some(mode) = patch.get("superResolution")
+            && !valid_super_resolution(mode)
+        {
+            bail!("超分档位无效");
         }
         self.update("settings", json!({}), |next| {
             merge(next, patch);
