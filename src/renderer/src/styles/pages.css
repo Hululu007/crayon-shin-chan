@@ -1146,6 +1146,22 @@
   padding: 0 24px;
 }
 
+.danmaku-panel {
+  margin-top: var(--gap);
+  padding: var(--gap);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+}
+
+.danmaku-candidates,
+.danmaku-episodes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
 /* 地址是怎么来的：解析接口换的、还是本来就读得出来 */
 .player-note {
   display: flex;

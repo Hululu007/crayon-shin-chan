@@ -8,6 +8,7 @@ pub(super) fn PlaybackStage(
     #[props(default)] live: bool,
     #[props(default)] entry: Value,
     onsession: EventHandler<String>,
+    #[props(default)] onready: EventHandler<String>,
 ) -> Element {
     let ui = use_context::<Ui>();
     let mut session = use_signal(String::new);
@@ -53,7 +54,12 @@ pub(super) fn PlaybackStage(
                 runtime::PlayerSurface {
                     key: "{generation}", address: address.clone(), entry: entry.clone(), live,
                     class: "player-stage-inner",
-                    onsession: move |id: String| { session.set(id.clone()); onsession.call(id); }
+                    onsession: move |id: String| { session.set(id.clone()); onsession.call(id); },
+                    onready: move |id: String| {
+                        if id.is_empty() || (session.peek().as_str() == id.as_str() && !*switching.peek() && !*suspended.peek() && external.peek().is_none()) {
+                            onready.call(id);
+                        }
+                    },
                 }
             }
         }
@@ -76,6 +82,7 @@ pub(super) fn PlaybackStage(
             } else {
                 button { class: "btn btn-sm", disabled: *switching.read() || address.is_empty() || session.read().is_empty(), onclick: move |_| {
                     switching.set(true);
+                    onready.call(String::new());
                     let address = launch_address.clone(); let title = title.clone(); let entry = entry.clone();
                     let cancel = launch_cancel.clone(); let owned = launch_owned.clone(); let id = session.peek().clone();
                     dioxus::core::spawn_forever(async move {

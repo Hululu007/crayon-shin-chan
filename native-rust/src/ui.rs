@@ -36,6 +36,9 @@ const SR_RENDERER: &str = include_str!("ui/super_resolution.js");
 const SR_EASU: &str = include_str!("ui/shaders/easu.frag.glsl");
 const SR_RCAS: &str = include_str!("ui/shaders/rcas.frag.glsl");
 const PLAYER_ADAPTERS: &str = include_str!("ui/player_bridge.js");
+const DANMAKU_PLUGIN: &str = include_str!(
+    "../../node_modules/artplayer-plugin-danmuku/dist/artplayer-plugin-danmuku.legacy.js"
+);
 const ICON: &[u8] = include_bytes!("../../build/icon.png");
 
 #[derive(Clone, PartialEq, Debug)]

@@ -90,6 +90,7 @@ export interface ArtOptions {
   referer?: string
   accent?: string
   poster?: string
+  plugins?: NonNullable<Artplayer['option']['plugins']>
   /** 直播源通常没有时长/倍速的意义 */
   live?: boolean
 }
@@ -105,6 +106,7 @@ export function createArt(el: HTMLDivElement, opts: ArtOptions): Artplayer {
     // 或 `'option.poster' ...`，而 React 没有错误边界时会把整棵组件树卸载 —— 整页白屏。
     ...(opts.poster ? { poster: opts.poster } : {}),
     ...(hls ? { type: 'm3u8' as const, customType: { m3u8: makeM3u8Loader(opts.referer) } } : {}),
+    ...(opts.plugins ? { plugins: opts.plugins } : {}),
     autoplay: true,
     volume: 0.8,
     pip: true,

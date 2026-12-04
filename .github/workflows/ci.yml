@@ -192,6 +192,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           node scripts/player-bridge-contract.mjs
+          node scripts/danmaku-browser-smoke.mjs
           node scripts/super-resolution-policy-contract.mjs
           node scripts/super-resolution-render-contract.mjs
           cargo fmt --manifest-path native-rust/Cargo.toml -- --check

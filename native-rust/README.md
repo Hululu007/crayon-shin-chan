@@ -1,6 +1,6 @@
 # Rust 桌面实现
 
-本文对应 **v0.1.12**：Rust / Dioxus 实现桌面界面与业务，WebView2 承载 ArtPlayer 和媒体适配脚本，独立 Java 宿主运行第三方 Spider。旧 `src/` 保留为 Electron 功能、样式与数据契约对照，Rust 发布包不含 Electron。
+本文对应 **v0.1.13**：Rust / Dioxus 实现桌面界面与业务，WebView2 承载 ArtPlayer 和媒体适配脚本，独立 Java 宿主运行第三方 Spider。旧 `src/` 保留为 Electron 功能、样式与数据契约对照，Rust 发布包不含 Electron。
 
 安装入口、配置使用和实机截图见 [根 README](../README.md)，版本历史见 [CHANGELOG](../CHANGELOG.md)。软件不提供或托管影视内容，请使用合法、可信且获授权的来源。下载与发布状态以 [Releases](https://github.com/byqianye/crayon-shin-chan/releases) 为准。
 
@@ -32,9 +32,17 @@ Windows x64 需要 Microsoft Edge WebView2 Runtime。普通安装包自带 Java 
 | media / media_probe / live | 地址解析、浅探测、媒体代理、直播和多线路 |
 | player / mpv / playback / ai | 外部播放器、IPC、进度、续播与 AI 服务 |
 | spider | jar / dex 缓存、Java JSON-RPC、并发、取消与进程回收 |
-| ui | Dioxus 界面、播放器桥、实时超分、抽帧和窗口生命周期 |
+| ui | Dioxus 界面、播放器桥、弹幕搜索与导入、实时超分、抽帧和窗口生命周期 |
 
 首页按完成顺序逐栏目显示，最终仍保持配置顺序；分类目录逐站显示，已就绪站点的影片先出。缓存和共享请求复用结果，配置 revision 改变后失效；切页、换分类与配置变化会取消过期加载，旧结果不能覆盖新页面。此行为改善首批内容等待时间，不等于公网请求或整个应用按固定比例提速。
+
+## 弹幕
+
+点播页「弹幕」面板支持导入 UTF-8 Bilibili XML，以及搜索作品、选择剧集加载在线弹幕。本地文件和在线响应限 20 MiB、最多 50,000 条；支持滚动、顶部和底部弹幕。显示开关、透明度与字号使用播放器内的弹幕菜单。弹幕仅叠加在内置点播播放器上，切集后重新选择，直播与外部播放器不叠加。
+
+在线功能需先在「设置 → 通用 → 弹幕服务」填写弹弹 play 兼容服务的根地址并保存；支持保留服务路径前缀，地址也可包含结尾 `/api/v2`。服务需提供 `GET /api/v2/search/anime?keyword=…`、`GET /api/v2/bangumi/:id` 和 `GET /api/v2/comment/:id?format=json`。默认地址留空，不绑定公共镜像。关闭在线开关不影响本地 XML。
+
+渲染使用 [ArtPlayer 官方弹幕插件](https://github.com/zhw2590582/ArtPlayer/tree/master/packages/artplayer-plugin-danmuku)，服务接口参考 [danmu_api](https://github.com/huangxd-/danmu_api)。加载替换按播放器会话串行执行，等待插件完成才显示成功；初始化期间导入的数据会在就绪后加载。作品和剧集请求共用加载锁，离开页面取消请求，避免旧响应覆盖当前选择。
 
 ## 实时超分
 
@@ -103,10 +111,13 @@ cargo clippy --locked --manifest-path native-rust/Cargo.toml --all-targets -- -D
 cargo test --locked --manifest-path native-rust/Cargo.toml --tests
 cargo test --locked --manifest-path native-rust/Cargo.toml --no-default-features
 node scripts/player-bridge-contract.mjs
+node scripts/danmaku-browser-smoke.mjs
 node scripts/super-resolution-policy-contract.mjs
 node scripts/super-resolution-render-contract.mjs
 pnpm ci:check
 ```
+
+弹幕 browser smoke 使用真实 ArtPlayer、弹幕插件与播放器桥，在隔离 Chromium 窗口中以离线合成视频验证模式、跳转、替换、清空和会话回收；它不能替代 Rust / WebView2 验收。
 
 真实 GPU 与 WebView2 验收：
 
@@ -114,11 +125,22 @@ pnpm ci:check
 node scripts/super-resolution-gpu-smoke.mjs
 node scripts/super-resolution-webview-smoke.mjs <新构建的crayon-rust.exe>
 node scripts/super-resolution-webview-smoke.mjs <新构建的crayon-rust.exe> --fullscreen-only
+node scripts/danmaku-webview-smoke.mjs <新构建的crayon-rust.exe>
 ```
 
 GPU smoke 使用隔离 Electron 窗口和合成视频验证 shader、像素、布局与资源回收，其中均衡和高档使用固定档位夹具，不能据此认定自动策略已升档。WebView2 smoke 运行真实 Rust exe 内嵌代码、独立数据目录和随机调试端口，验证全屏、解码、自动策略、菜单、故障回退和销毁，结果 JSON 写入 TEMP；`--fullscreen-only` 只执行全屏回归。两者都不代表完整硬件或公网片源矩阵。
 
-## 开发验收（2026-11-29）
+弹幕 WebView2 smoke 使用本机 HTTP 服务与合成视频，通过真实界面验证在线搜索、作品和剧集选择、Rust 规范化、零秒及三种显示模式、清空和切集会话隔离；不会修改已安装版数据。它不覆盖 Rust 原生文件选择器或公网弹幕服务可用性，本地 XML 的解析与渲染分别由 Rust 契约和 Electron 文件导入自测覆盖。
+
+## 弹幕开发验收（2026-12-04）
+
+v0.1.13 本机默认功能测试 142 项、关闭默认功能测试 139 项通过；每套另有 4 项需要真实 mpv 或公网条件的测试显式忽略。fmt、all-targets check、严格 Clippy、69 项 JavaScript 契约、47 项 CI 约束通过。Electron 对照版真实 XML 文件导入与三种模式的生产自测 196 项通过。
+
+真实 Rust / Dioxus / WebView2 使用本机 HTTP 桩和离线合成视频，通过界面完成搜索作品、选择剧集、加载零秒及滚动/顶部/底部弹幕、清空重载、切到下一集和旧会话拒绝。页面异常为 0，进程、调试端口、HTTP 服务和独立数据目录均已回收。这些记录不代表公网弹幕服务、原生 XML 对话框、正式发布或安装升级已验收。
+
+本机优化 release 构建再次通过弹幕、超分和全屏完整回归，包括五档菜单、暂停恢复、真实 GPU 上下文丢失回退、会话替换和六项全屏检查。40 秒自动策略观察保持轻量档，不能据此声称自动升至高画质。ZIP 内 1,389 个文件哈希、完整 Spider 运行时和许可校验通过；生产依赖审计无已知漏洞。
+
+## 历史开发验收（2026-11-29）
 
 | 本机检查 | 结果 |
 |---|---|
@@ -158,14 +180,14 @@ v0.1.12 的全屏使用独立根级 `fullscreenchange → Dioxus → set_fullscr
 
 ```powershell
 pnpm package:rust
-node scripts/release-check.mjs --rust --version 0.1.12 --write-checksums
-node scripts/release-notes.mjs --rust --version 0.1.12 --write
+node scripts/release-check.mjs --rust --version 0.1.13 --write-checksums
+node scripts/release-notes.mjs --rust --version 0.1.13 --write
 ```
 
 `release/rust/` 的发布资产为：
 
-- `CrayonShinChan-0.1.12-rust-x64.exe`
-- `CrayonShinChan-0.1.12-rust-x64.zip`
+- `CrayonShinChan-0.1.13-rust-x64.exe`
+- `CrayonShinChan-0.1.13-rust-x64.zip`
 - `SHA256SUMS-rust.txt`
 
 包内包含 exe、GNU 加载器、图标、完整 Spider 运行时、第三方许可、`version.json` 与逐文件 `FILES.sha256`，排除用户 `data/` 和 Electron。发布说明由脚本生成；验证脚本检查版本、文件清单、运行时和许可。

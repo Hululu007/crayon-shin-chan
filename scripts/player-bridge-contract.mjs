@@ -4,6 +4,9 @@ import { after, test as nodeTest } from 'node:test'
 import vm from 'node:vm'
 
 const source = await readFile(new URL('../native-rust/src/ui/player_bridge.js', import.meta.url), 'utf8')
+const runtime = await readFile(new URL('../native-rust/src/ui/runtime.rs', import.meta.url), 'utf8')
+const runtimeBridge = runtime.match(/const PLAYER_BRIDGE: &str = r#"([\s\S]*?)"#;/)?.[1]
+assert.ok(runtimeBridge, 'the runtime player bridge is available for behavioral checks')
 let failures = 0
 let checks = 0
 const test = (name, run) => nodeTest(name, async () => {
@@ -16,7 +19,7 @@ const flush = async () => {
   for (let i = 0; i < 6; i++) await Promise.resolve()
 }
 
-function harness({ pendingAttach = false, supportedHls = false, superResolution = false, attachFailure = false, settingFailure = false } = {}) {
+function harness({ pendingAttach = false, supportedHls = false, superResolution = false, attachFailure = false, settingFailure = false, danmaku = false } = {}) {
   const events = []
   const engines = []
   const players = []
@@ -33,6 +36,11 @@ function harness({ pendingAttach = false, supportedHls = false, superResolution 
       this.currentTime = 0
       this.duration = 120
       this.notice = {}
+      this.plugins = {}
+      for (const install of options.plugins || []) {
+        const plugin = install(this)
+        this.plugins[plugin.name] = plugin
+      }
       this.settings = new Map()
       this.setting = {
         find: (name) => this.settings.get(name),
@@ -141,6 +149,13 @@ function harness({ pendingAttach = false, supportedHls = false, superResolution 
       return effect.controller
     }
   }
+  if (danmaku) {
+    context.artplayerPluginDanmuku = (option) => () => ({
+      name: 'artplayerPluginDanmuku', option, loads: [],
+      config(value) { this.option = { ...this.option, ...value }; return this },
+      async load() { this.loads.push(this.option.danmuku); return this },
+    })
+  }
   context.window = context
   vm.runInNewContext(source, context, { filename: 'player_bridge.js' })
   const create = (kind, session = 'session', config = {}) => context.__crayonCreatePlayer({
@@ -151,6 +166,153 @@ function harness({ pendingAttach = false, supportedHls = false, superResolution 
   })
   return { create, context, events, engines, players, effects, container, finishAttach }
 }
+
+test('danmaku updates await loading and replace or clear the current list', async () => {
+  const h = harness({ danmaku: true })
+  const art = h.create('mp4')
+  const plugin = art.plugins.artplayerPluginDanmuku
+  const items = [{ text: 'fixture', time: 1, mode: 0, color: '#FFFFFF' }]
+  assert.equal(await h.context.__crayonSetDanmaku('session', items), true)
+  assert.equal(JSON.stringify(plugin.loads.at(-1)), JSON.stringify(items))
+  assert.equal(await h.context.__crayonSetDanmaku('session', []), true)
+  assert.equal(plugin.loads.at(-1).length, 0)
+  art.destroy(false)
+})
+
+test('zero-second danmaku stays at the start when imported during playback', async () => {
+  const h = harness({ danmaku: true })
+  const art = h.create('mp4')
+  art.currentTime = 120
+  const plugin = art.plugins.artplayerPluginDanmuku
+  const items = [{ text: 'start', time: 0 }, { text: 'later', time: 12 }]
+  plugin.load = async () => {
+    // Plugin 5.3.0 treats a falsy timestamp as a newly emitted comment.
+    for (const item of plugin.option.danmuku) if (!item.time) item.time = art.currentTime + 0.5
+  }
+  assert.equal(await h.context.__crayonSetDanmaku('session', items), true)
+  assert.ok(plugin.option.danmuku[0].time > 0 && plugin.option.danmuku[0].time < 0.001)
+  assert.equal(plugin.option.danmuku[1].time, 12)
+  assert.equal(items[0].time, 0, 'plugin mutations must not alter the imported source')
+  art.destroy(false)
+})
+
+test('suspended sessions reject danmaku before invoking the plugin', async () => {
+  const h = harness({ danmaku: true })
+  const art = h.create('mp4')
+  h.context.__crayonSuspendedSessions = new Set(['session'])
+  assert.equal(await h.context.__crayonSetDanmaku('session', [{ text: 'suspended' }]), false)
+  assert.equal(art.plugins.artplayerPluginDanmuku.loads.length, 0)
+  art.destroy(false)
+})
+
+test('destroy during a load prevents a queued replacement and late success', async () => {
+  const h = harness({ danmaku: true })
+  const art = h.create('mp4')
+  const plugin = art.plugins.artplayerPluginDanmuku
+  let finish
+  let calls = 0
+  plugin.load = async () => { calls++; await new Promise((resolve) => { finish = resolve }) }
+  const first = h.context.__crayonSetDanmaku('session', [{ text: 'first' }])
+  await flush()
+  const second = h.context.__crayonSetDanmaku('session', [{ text: 'second' }])
+  art.destroy(false)
+  finish()
+  assert.equal(await first, false)
+  assert.equal(await second, false)
+  assert.equal(calls, 1)
+})
+
+test('runtime bridge reports ready only for a registered active player', async () => {
+  for (const mode of ['ready', 'missing', 'suspended', 'unregistered', 'destroyed', 'throws']) {
+    const cfg = { id: 'fixture', session: 'session' }
+    const replies = []
+    let calls = 0
+    const context = {
+      document: { getElementById: () => mode === 'missing' ? null : {} },
+      dioxus: { recv: async () => cfg, send: (value) => replies.push(value) },
+      window: {
+        __crayonPlayers: new Map(),
+        __crayonSuspendedSessions: new Set(mode === 'suspended' ? ['session'] : []),
+        __crayonCreatePlayer() {
+          calls++
+          if (mode === 'throws') throw new Error('fixture init failed')
+          const art = { isDestroy: mode === 'destroyed' }
+          if (mode !== 'unregistered') this.__crayonPlayers.set(cfg.session, art)
+          return art
+        },
+      },
+    }
+    await vm.runInNewContext('(async () => {' + runtimeBridge + '})()', context)
+    assert.equal(replies.length, 1, mode)
+    assert.equal(replies[0].ok, mode === 'ready', mode)
+    assert.equal(calls, ['missing', 'suspended'].includes(mode) ? 0 : 1, mode)
+  }
+})
+
+test('danmaku ignores stale and destroyed playback sessions', async () => {
+  const h = harness({ danmaku: true })
+  const old = h.create('mp4', 'old')
+  const current = h.create('mp4', 'current')
+  assert.equal(await h.context.__crayonSetDanmaku('old', [{ text: 'stale' }]), false)
+  assert.equal(old.plugins.artplayerPluginDanmuku.loads.length, 0)
+  current.destroy(false)
+  assert.equal(await h.context.__crayonSetDanmaku('current', []), false)
+  old.destroy(false)
+})
+
+test('danmaku serializes replacement loads and reports failures', async () => {
+  const h = harness({ danmaku: true })
+  const art = h.create('mp4')
+  const plugin = art.plugins.artplayerPluginDanmuku
+  const loaded = []
+  let finish
+  plugin.load = async () => {
+    const text = plugin.option.danmuku[0].text
+    loaded.push(text)
+    if (text === 'first') await new Promise((resolve) => { finish = resolve })
+    if (text === 'failure') throw new Error('fixture load failure')
+  }
+  const first = h.context.__crayonSetDanmaku('session', [{ text: 'first' }])
+  await flush()
+  assert.deepEqual(loaded, ['first'])
+  const second = h.context.__crayonSetDanmaku('session', [{ text: 'second' }])
+  await flush()
+  assert.deepEqual(loaded, ['first'])
+  finish()
+  assert.equal(await first, false)
+  assert.equal(await second, true)
+  assert.deepEqual(loaded, ['first', 'second'])
+  assert.equal(await h.context.__crayonSetDanmaku('session', [{ text: 'failure' }]), false)
+  assert.match(art.notice.show, /弹幕加载失败/)
+  assert.equal(await h.context.__crayonSetDanmaku('session', [{ text: 'recovered' }]), true)
+  assert.deepEqual(loaded, ['first', 'second', 'failure', 'recovered'])
+  art.destroy(false)
+})
+
+test('superseded danmaku failures cannot show a notice over a newer replacement', async () => {
+  const h = harness({ danmaku: true })
+  const art = h.create('mp4')
+  const plugin = art.plugins.artplayerPluginDanmuku
+  let reject
+  plugin.load = async () => {
+    if (plugin.option.danmuku[0].text === 'old') await new Promise((_, fail) => { reject = fail })
+  }
+  const first = h.context.__crayonSetDanmaku('session', [{ text: 'old' }])
+  await flush()
+  const second = h.context.__crayonSetDanmaku('session', [{ text: 'new' }])
+  reject(new Error('superseded failure'))
+  assert.equal(await first, false)
+  assert.equal(await second, true)
+  assert.equal(art.notice.show, undefined)
+  art.destroy(false)
+})
+
+test('live playback omits the on-demand danmaku plugin', () => {
+  const h = harness({ danmaku: true })
+  const art = h.create('flv', 'live', { live: true })
+  assert.equal(art.plugins.artplayerPluginDanmuku, undefined)
+  art.destroy(false)
+})
 
 test('detected FLV without an extension reaches mpegts and keeps playback events', async () => {
   const h = harness()

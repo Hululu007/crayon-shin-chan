@@ -18,6 +18,9 @@ pub(super) fn GeneralSettings() -> Element {
         }
         div{class:"field",style:"margin-top:8px",label{"User-Agent"}input{class:"input",value:s(&data,"userAgent"),oninput:move |e|draft.write()["userAgent"]=json!(e.value())}div{class:"field-hint","部分站点会校验 UA，异常时可以先恢复默认"}}
         div{class:"divider"}
+        div{class:"field",label{"弹幕服务"}div{class:"hstack",Toggle{checked:flag(&data["danmaku"]["enabled"],true),title:"启用在线弹幕搜索",onchange:move |value|draft.write()["danmaku"]["enabled"]=json!(value)}span{class:"fs-13 text-2",if flag(&data["danmaku"]["enabled"],true){"允许播放页在线搜索弹幕"}else{"已关闭在线弹幕"}}}div{class:"field-hint","在线搜索走兼容弹弹 play 的服务；本地 XML 导入不受此开关影响。"}}
+        div{class:"field",label{"弹幕服务地址"}input{class:"input mono",placeholder:"例如 https://你的-danmu_api.example.com/87654321",value:s(&data["danmaku"],"baseUrl"),oninput:move |e|draft.write()["danmaku"]["baseUrl"]=json!(e.value())}div{class:"field-hint","服务端需提供 /api/v2/search/anime、/api/v2/bangumi/:id 和 /api/v2/comment/:id 接口；不要把密钥写进播放地址。"}}
+        div{class:"divider"}
         div{class:"field",label{"实时超分"}select{class:"input",value:s(&data,"superResolution"),onchange:move |e|draft.write()["superResolution"]=json!(e.value()),
             option{value:"auto","自动（推荐）"}option{value:"off","关闭，保持原画"}option{value:"low","轻量放大"}option{value:"balanced","FSR 均衡"}option{value:"high","FSR 高画质"}
         }div{class:"field-hint","根据视频和窗口大小、播放流畅度自动调整；性能充足时提高画质，负载过高时恢复原画。手选档位为画质上限。保存后在下次播放生效，播放中可在齿轮菜单临时调整。"}}

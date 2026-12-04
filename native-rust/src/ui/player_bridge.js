@@ -152,7 +152,10 @@ window.__crayonCreatePlayer = function createPlayer(cfg) {
     }
     Promise.resolve().then(start).catch(() => { if (current()) fail('format', '播放器无法加载这条媒体，请重试或使用外部播放器') })
   }
-  art = new window.Artplayer({ container, url: cfg.url, type: 'crayon', customType: { crayon: custom }, isLive: !!cfg.live, autoplay: true, volume: 0.8, pip: true, fullscreen: true, fullscreenWeb: true, setting: true, hotkey: true, playbackRate: !cfg.live, aspectRatio: true, miniProgressBar: true, airplay: true, theme: cfg.accent || '#2563EB', lang: 'zh-CN', moreVideoAttr: { crossOrigin: 'anonymous' } })
+  const plugins = !cfg.live && typeof window.artplayerPluginDanmuku === 'function'
+    ? [window.artplayerPluginDanmuku({ danmuku: [], emitter: false })]
+    : []
+  art = new window.Artplayer({ container, url: cfg.url, type: 'crayon', customType: { crayon: custom }, plugins, isLive: !!cfg.live, autoplay: true, volume: 0.8, pip: true, fullscreen: true, fullscreenWeb: true, setting: true, hotkey: true, playbackRate: !cfg.live, aspectRatio: true, miniProgressBar: true, airplay: true, theme: cfg.accent || '#2563EB', lang: 'zh-CN', moreVideoAttr: { crossOrigin: 'anonymous' } })
   art.__emit = emit
   players.set(cfg.session, art)
   cleanups.push(() => {
@@ -196,4 +199,25 @@ window.__crayonCreatePlayer = function createPlayer(cfg) {
   })
   art.on('destroy', dispose)
   return art
+}
+
+window.__crayonSetDanmaku = function setDanmaku(session, list) {
+  const art = window.__crayonPlayers?.get(session)
+  const plugin = art?.plugins?.artplayerPluginDanmuku
+  const current = () => art && !art.isDestroy && window.__crayonPlayers?.get(session) === art && window.__crayonActiveSession === session && !window.__crayonSuspendedSessions?.has(session)
+  if (!plugin || !current()) return Promise.resolve(false)
+  // Plugin 5.3.0 mutates comments and treats time: 0 as a new comment at the current position.
+  const items = Array.isArray(list) ? list.map((item) => ({ ...item, time: item.time === 0 ? Number.EPSILON : item.time })) : []
+  const revision = art.__danmakuRevision = (art.__danmakuRevision || 0) + 1
+  // load() awaits individual comments; serialize replacements so their queues cannot mix.
+  art.__danmakuLoad = (art.__danmakuLoad || Promise.resolve()).then(async () => {
+    if (!current() || revision !== art.__danmakuRevision) return false
+    plugin.config({ danmuku: items })
+    await plugin.load()
+    return !!current() && revision === art.__danmakuRevision
+  }).catch(() => {
+    if (current() && revision === art.__danmakuRevision) art.notice.show = '弹幕加载失败，请重新导入或选择剧集'
+    return false
+  })
+  return art.__danmakuLoad
 }

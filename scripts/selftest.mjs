@@ -43,6 +43,7 @@ const ws = new WebSocket(page.webSocketDebuggerUrl)
 let id = 0
 const pending = new Map()
 const pageErrors = []
+const workerCspErrors = []
 
 function send(method, params = {}) {
   const msgId = ++id
@@ -76,10 +77,14 @@ ws.addEventListener('message', (ev) => {
   if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
     recordError('[console.error] ' + msg.params.args.map((a) => a.value ?? a.description).join(' '))
   }
+  if (msg.method === 'Log.entryAdded' && /worker/i.test(msg.params.entry.text) && /Content Security Policy/i.test(msg.params.entry.text)) {
+    workerCspErrors.push(msg.params.entry.text)
+  }
 })
 
 await new Promise((r) => ws.addEventListener('open', r))
 await send('Runtime.enable')
+await send('Log.enable')
 
 // 窗口被遮挡 / 最小化时 document.visibilityState 是 hidden，rAF 与 IntersectionObserver
 // 会被完全节流（一次回调都不发）。「滚到底自动加载」这类断言依赖渲染帧，不先把页面
@@ -398,6 +403,58 @@ await evalJs("location.hash = '#/play/self_cms_base/1/0/0'")
 await waitFor("document.querySelectorAll('.player-stage video').length", (v) => v >= 1, 15000)
 check('播放器已挂到页面上', await evalJs("document.querySelectorAll('.art-video-player').length"), 1)
 check('播放器里有 video 元素', await evalJs("document.querySelectorAll('.player-stage video').length"), 1)
+check('播放器已挂载弹幕图层', await evalJs("document.querySelectorAll('.art-danmuku').length"), 1)
+check(
+  '播放页提供 Bilibili XML 弹幕导入入口',
+  await evalJs("document.querySelector('input.player-danmaku-input')?.accept.includes('.xml') ?? false"),
+  true
+)
+check(
+  '导入有效 XML 后显示文件名',
+  await evalJs("(function(){ const input=document.querySelector('input.player-danmaku-input'); if(!input)return false; const transfer=new DataTransfer(); transfer.items.add(new File([\"<i><d p='0,1,25,255,0,0,1,1'>&#20320; &amp; comment</d><d p='2,4,25,65280'>bottom</d><d p='3,5,25,16711680'>top</d></i>\"],'danmaku-fixture.xml',{type:'application/xml'})); input.files=transfer.files; input.dispatchEvent(new Event('change',{bubbles:true})); return true; })()"),
+  true
+)
+await waitFor(
+  "document.querySelector('.player-danmaku-status')?.textContent.includes('danmaku-fixture.xml') ?? false",
+  (v) => v === true,
+  5000
+)
+check('弹幕 XML 导入后状态可见', await evalJs("document.querySelector('.player-danmaku-status')?.textContent.includes('danmaku-fixture.xml') ?? false"), true)
+// 本地媒体桩没有可解码视频；只控制媒体时钟，弹幕仍经过真实文件导入、解析和 Worker 渲染。
+await evalJs(`(() => {
+  const video = document.querySelector('.player-stage video')
+  Object.defineProperty(video, 'currentTime', { configurable: true, writable: true, value: 0 })
+  Object.defineProperty(video, 'playing', { configurable: true, value: true })
+  video.dispatchEvent(new Event('playing'))
+})()`)
+try {
+  check(
+    '弹幕 XML 在零秒渲染实体文本、滚动模式和蓝色',
+    await waitFor("[...document.querySelectorAll('.art-danmuku [data-mode=\"0\"]')].some(node => node.textContent === '你 & comment' && node.style.color === 'rgb(0, 0, 255)' && node.style.visibility === 'visible')", (v) => v === true, 5000),
+    true
+  )
+  check('未来弹幕没有提前显示', await evalJs("document.querySelectorAll('.art-danmuku [data-mode=\"1\"], .art-danmuku [data-mode=\"2\"]').length"), 0)
+  await evalJs("document.querySelector('.player-stage video').currentTime = 2")
+  check(
+    'Bilibili 模式 4 在两秒渲染绿色底部弹幕',
+    await waitFor("[...document.querySelectorAll('.art-danmuku [data-mode=\"2\"]')].some(node => node.textContent === 'bottom' && node.style.color === 'rgb(0, 255, 0)' && node.style.visibility === 'visible')", (v) => v === true, 5000),
+    true
+  )
+  await evalJs("document.querySelector('.player-stage video').currentTime = 3")
+  check(
+    'Bilibili 模式 5 在三秒渲染红色顶部弹幕',
+    await waitFor("[...document.querySelectorAll('.art-danmuku [data-mode=\"1\"]')].some(node => node.textContent === 'top' && node.style.color === 'rgb(255, 0, 0)' && node.style.visibility === 'visible')", (v) => v === true, 5000),
+    true
+  )
+} finally {
+  await evalJs(`(() => {
+    const video = document.querySelector('.player-stage video')
+    video.dispatchEvent(new Event('pause'))
+    delete video.playing
+    delete video.currentTime
+  })()`)
+}
+check('弹幕 Worker 没有受到 CSP 阻止', workerCspErrors, [])
 check('播放页侧栏列出 3 集', await evalJs("document.querySelectorAll('.player-episodes .episode').length"), 3)
 check('播放页高亮当前集', await evalJs("document.querySelectorAll('.player-episodes .episode.active').length"), 1)
 check(
@@ -425,6 +482,10 @@ check(
   await evalJs("document.querySelectorAll('.chip-source.active').length"),
   1
 )
+await evalJs("location.hash = '#/play/self_cms_base/1/0/1'")
+await waitFor("document.querySelector('.detail-title-inline')?.textContent.includes('自检影片甲') && !document.querySelector('.player-danmaku-status')", (v) => v === true, 10000)
+check('切集后旧弹幕文件状态清除', await evalJs("!document.querySelector('.player-danmaku-status')"), true)
+check('切集后播放器重建且仍有一个弹幕图层', await evalJs("document.querySelectorAll('.art-danmuku').length"), 1)
 
 check(
   '搜索 / 详情 / 播放全程没有 JS 异常',

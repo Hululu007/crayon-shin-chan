@@ -194,13 +194,13 @@ struct PendingRequest {
 impl Drop for PendingRequest {
     fn drop(&mut self) {
         if !self.armed
-            || !self
+            || self
                 .session
                 .pending
                 .lock()
                 .expect("pending lock")
                 .remove(&self.id)
-                .is_some()
+                .is_none()
         {
             return;
         }

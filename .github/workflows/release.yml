@@ -8,7 +8,7 @@ on:
       version:
         description: Rust release version without the v prefix
         required: true
-        default: 0.1.12
+        default: 0.1.13
 
 concurrency:
   group: release-${{ github.ref }}
@@ -88,6 +88,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           node scripts/player-bridge-contract.mjs
+          node scripts/danmaku-browser-smoke.mjs
           node scripts/super-resolution-policy-contract.mjs
           node scripts/super-resolution-render-contract.mjs
           cargo fmt --manifest-path native-rust/Cargo.toml -- --check

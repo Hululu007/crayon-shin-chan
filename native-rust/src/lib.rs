@@ -4,6 +4,7 @@ pub mod catalogue;
 pub mod category;
 pub mod cms;
 pub mod config;
+pub mod danmaku;
 pub mod dedupe;
 pub mod diagnostics;
 pub mod health;

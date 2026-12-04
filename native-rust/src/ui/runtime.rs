@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     catalogue::Catalogue,
+    danmaku::DanmakuService,
     live::Live,
     media::{Media, MediaProxy},
     mpv::ExternalPlayback,
@@ -18,6 +19,7 @@ pub(super) struct Services {
     pub store: Arc<Store>,
     pub sources: Arc<Sources>,
     pub catalogue: Arc<Catalogue>,
+    pub danmaku: DanmakuService,
     pub media: Arc<Media>,
     pub live: Arc<Live>,
     pub external: ExternalPlayback,
@@ -35,8 +37,9 @@ impl Services {
         let external = ExternalPlayback::new(store.clone());
         Ok(Self {
             store,
-            sources,
             catalogue,
+            danmaku: DanmakuService::new(sources.clone()),
+            sources,
             media,
             live,
             external,
@@ -121,6 +124,7 @@ pub(super) fn install(mut ui: Ui) {
             ("__crayonCreateSuperResolutionPolicy", SR_POLICY),
             ("__crayonAttachSuperResolution", SR_RENDERER),
             ("__crayonCreatePlayer", PLAYER_ADAPTERS),
+            ("artplayerPluginDanmuku", DANMAKU_PLUGIN),
         ] {
             libraries.push_str(&format!(
                 "if(!window[{0}]){{const el=document.createElement('script');el.textContent={1};document.head.append(el);}}",
@@ -266,6 +270,7 @@ pub(super) fn PlayerSurface(
     #[props(default)] entry: Value,
     #[props(default)] class: String,
     onsession: EventHandler<String>,
+    onready: EventHandler<String>,
 ) -> Element {
     let mut ui = use_context::<Ui>();
     let session = use_hook(|| uuid::Uuid::new_v4().to_string());
@@ -285,6 +290,7 @@ pub(super) fn PlayerSurface(
     rsx! { div { id: "{id}", class: "{class}", onmounted: move |_| {
         let address = raw.clone(); let entry = entry.clone(); let session = session2.clone(); let id = id.clone(); let kind = kind.clone(); let cancel = cancel.clone();
         onsession.call(session.clone());
+        onready.call(String::new());
         spawn(async move {
             let svc = ui.backend();
             if cancel.is_cancelled() { return; }
@@ -305,7 +311,10 @@ pub(super) fn PlayerSurface(
             let config = json!({"session":session,"id":id,"url":proxy,"sourceUrl":address,"kind":kind,"live":live,"accent":ui.settings.peek()["accent"],"superResolution":ui.settings.peek()["superResolution"]});
             let mut eval = document::eval(PLAYER_BRIDGE);
             if let Err(error) = eval.send(config) { ui.notify(format!("播放器初始化失败：{error}"), "danger"); return; }
-            match eval.recv::<Value>().await {
+            let result = eval.recv::<Value>().await;
+            if cancel.is_cancelled() { return; }
+            match result {
+                Ok(result) if result["ok"] == true => onready.call(session),
                 Ok(result) if result["ok"] != true => { ui.player_event.set(json!({"session":session,"event":"error","at":now(),"error":result["error"]})); ui.notify(s(&result, "error"), "danger"); },
                 Err(error) => ui.notify(format!("播放器桥接失败：{error}"), "danger"), _ => {}
             }
@@ -317,7 +326,9 @@ pub(super) fn PlayerSurface(
 const PLAYER_BRIDGE: &str = r#"
 const cfg=await dioxus.recv();
 try {
-  if(document.getElementById(cfg.id)&&!window.__crayonSuspendedSessions?.has(cfg.session))window.__crayonCreatePlayer(cfg);
+  if(!document.getElementById(cfg.id)||window.__crayonSuspendedSessions?.has(cfg.session))throw new Error('播放器会话已失效');
+  const art=window.__crayonCreatePlayer(cfg);
+  if(!art||art.isDestroy||window.__crayonPlayers?.get(cfg.session)!==art)throw new Error('播放器未就绪');
   dioxus.send({ok:true});
 }catch{dioxus.send({ok:false,error:'播放器初始化失败，请重试或使用外部播放器'});}
 "#;

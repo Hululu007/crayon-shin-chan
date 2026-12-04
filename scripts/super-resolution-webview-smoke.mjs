@@ -238,10 +238,12 @@ async function run() {
   const executable = process.argv[2] && path.resolve(process.argv[2])
   const fullscreenOnly = process.argv[3] === '--fullscreen-only'
   if (!executable || process.argv.length !== (fullscreenOnly ? 4 : 3)) { console.error('Usage: node scripts/super-resolution-webview-smoke.mjs <new crayon-rust.exe> [--fullscreen-only]'); process.exitCode = 1; return }
-  await access(executable); await access(path.join(path.dirname(executable), 'WebView2Loader.dll'))
+  await access(executable)
+  let adjacentLoader = false
+  try { await access(path.join(path.dirname(executable), 'WebView2Loader.dll')); adjacentLoader = true } catch (error) { if (error.code !== 'ENOENT') throw error }
   const temporary = await mkdtemp(path.join(os.tmpdir(), 'crayon-sr-webview-')), resultPath = `${temporary}-result.json`
   const reservation = net.createServer(); await new Promise((resolve, reject) => { reservation.once('error', reject); reservation.listen(0, '127.0.0.1', resolve) }); const port = reservation.address().port; await new Promise((resolve) => reservation.close(resolve))
-  const report = { ok: false, startedAt: new Date().toISOString(), executable, executableSha256: createHash('sha256').update(await readFile(executable)).digest('hex'), executableModifiedAt: (await stat(executable)).mtime.toISOString(), port, resultPath, isolatedDataDirectory: temporary, protocolErrors: [], pageErrors: [] }
+  const report = { ok: false, startedAt: new Date().toISOString(), executable, executableSha256: createHash('sha256').update(await readFile(executable)).digest('hex'), executableModifiedAt: (await stat(executable)).mtime.toISOString(), adjacentLoader, port, resultPath, isolatedDataDirectory: temporary, protocolErrors: [], pageErrors: [] }
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   let child, socket, exited = false, stdout = '', stderr = '', nextId = 0
   const pending = new Map()
@@ -266,7 +268,7 @@ async function run() {
   }
   const portOpen = () => new Promise((resolve) => { const connection = net.connect({ host: '127.0.0.1', port }); const finish = (value) => { connection.destroy(); resolve(value) }; connection.setTimeout(500, () => finish(false)); connection.once('connect', () => finish(true)); connection.once('error', () => finish(false)) })
   try {
-    child = spawn(executable, ['--data-dir', path.join(temporary, 'data')], { cwd: path.dirname(executable), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: path.join(temporary, 'webview'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } }); report.pid = child.pid
+    child = spawn(executable, ['--data-dir', path.join(temporary, 'data')], { cwd: path.dirname(executable), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CRAYON_DISABLE_BUNDLED_SOURCES: '1', WEBVIEW2_USER_DATA_FOLDER: path.join(temporary, 'webview'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } }); report.pid = child.pid
     let spawnError; child.once('error', (error) => { spawnError = error }); child.once('exit', (code, signal) => { exited = true; report.exit = { code, signal } }); child.stdout.on('data', (chunk) => { stdout = (stdout + chunk).slice(-65536) }); child.stderr.on('data', (chunk) => { stderr = (stderr + chunk).slice(-65536) })
     let page; const targetDeadline = Date.now() + 25000
     while (!page) {

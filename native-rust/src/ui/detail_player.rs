@@ -230,6 +230,7 @@ fn EpisodePlayer(detail: Value, line_index: usize, ep_index: usize) -> Element {
     let raw2 = raw.clone();
     let mut retry = use_signal(|| 0u64);
     let mut session = use_signal(String::new);
+    let danmaku = use_signal(Vec::<Value>::new);
     let cancel = use_hook(CancellationToken::new);
     let cleanup = cancel.clone();
     use_drop(move || cleanup.cancel());
@@ -293,8 +294,9 @@ fn EpisodePlayer(detail: Value, line_index: usize, ep_index: usize) -> Element {
     };
     let title = format!("{} {}", s(&detail, "vod_name"), s(&episode, "name"));
     rsx! {div{class:"page page-player",div{class:"detail-head",button{class:"btn btn-sm",onclick:move|_|ui.go(back.clone()),Icon{name:"chevron-left",size:14}"返回"}span{class:"detail-title-inline",{s(&detail,"vod_name")}}span{class:"text-3 fs-12",{s(&line,"name")}" · "{s(&episode,"name")}}}
-        div{class:"player-layout",div{class:"player-main",if !address.is_empty(){PlaybackStage{key:"{address}:{retry}",address:address.clone(),title,entry,onsession:move |id|session.set(id)}}else{div{class:"player-stage",if result.is_none(){div{class:"player-stage-note",span{class:"spin"}"这条线路给的不是直链，正在换播放地址…"}}}}
+        div{class:"player-layout",div{class:"player-main",if !address.is_empty(){PlaybackStage{key:"{address}:{retry}",address:address.clone(),title,entry,onsession:move |_|{},onready:move |id|session.set(id)}}else{div{class:"player-stage",if result.is_none(){div{class:"player-stage-note",span{class:"spin"}"这条线路给的不是直链，正在换播放地址…"}}}}
             if !error.is_empty(){div{class:"banner banner-danger","{error}" button{class:"btn btn-sm",onclick:move|_|retry+=1,"重试"}}}
+            DanmakuPanel{title:s(&detail,"vod_name"),danmaku,session}
             div{class:"player-bar",button{class:"btn btn-sm",disabled:ep_index==0,onclick:move|_|ui.go(prev.clone()),Icon{name:"chevron-left",size:13}"上一集"}button{class:"btn btn-sm",disabled:ep_index+1>=episodes.len(),onclick:move|_|ui.go(next.clone()),"下一集" Icon{name:"chevron-right",size:13}}span{class:"grow"}button{class:"btn btn-sm",disabled:clipboard.is_empty(),onclick:move|_|{let text=clipboard.clone();spawn(async move{copy(ui,&text).await;});},Icon{name:"link",size:13}"复制地址"}}
             button{class:"player-url mono",title:browser.clone(),onclick:move|_|{ui.report(opener::open(&browser).map_err(anyhow::Error::from));},span{class:"player-url-text","{raw}"}span{class:"player-url-go",Icon{name:"external",size:12}"浏览器打开"}}
             AiSummary{input}
@@ -303,4 +305,213 @@ fn EpisodePlayer(detail: Value, line_index: usize, ep_index: usize) -> Element {
             div{class:"chips",for (index,item) in array(&detail["lines"]).iter().enumerate(){EpisodeButton{episode:item.clone(),page:Page::Player(s(&detail,"siteKey"),s(&detail,"vod_id"),index,ep_index.min(array(&item["episodes"]).len().saturating_sub(1))),active:index==line_index}}}div{class:"player-episodes",for (index,episode) in episodes.iter().cloned().enumerate(){EpisodeButton{episode,page:Page::Player(s(&detail,"siteKey"),s(&detail,"vod_id"),line_index,index),active:index==ep_index}}}
         }}
     }}
+}
+
+#[component]
+fn DanmakuPanel(
+    title: String,
+    mut danmaku: Signal<Vec<Value>>,
+    session: Signal<String>,
+) -> Element {
+    let ui = use_context::<Ui>();
+    let mut keyword = use_signal(|| title);
+    let mut candidates = use_signal(Vec::<Value>::new);
+    let mut episodes = use_signal(Vec::<Value>::new);
+    let mut status = use_signal(String::new);
+    let mut origin = use_signal(String::new);
+    let mut busy = use_signal(|| false);
+    let mut load_revision = use_signal(|| 0u64);
+    let cancel = use_hook(move || ui.backend().shutdown.child_token());
+    let cleanup = cancel.clone();
+    use_drop(move || cleanup.cancel());
+    use_effect(move || {
+        let revision = (*load_revision.peek()).wrapping_add(1);
+        load_revision.set(revision);
+        let current = session.read().clone();
+        let items = danmaku.read().clone();
+        let pending_status = status.peek().clone();
+        if !current.is_empty() {
+            spawn(async move {
+                let result = document::eval(&format!(
+                    "return await window.__crayonSetDanmaku({},{});",
+                    json!(current),
+                    json!(items)
+                ))
+                .join::<bool>()
+                .await;
+                if *load_revision.peek() != revision
+                    || *session.peek() != current
+                    || *danmaku.peek() != items
+                    || *status.peek() != pending_status
+                {
+                    return;
+                }
+                match result {
+                    Ok(true) if !items.is_empty() => {
+                        status.set(format!("已加载{}（{} 条）", origin.peek(), items.len()))
+                    }
+                    Ok(true) if !origin.peek().is_empty() => {
+                        status.set("这个剧集没有可用弹幕".into())
+                    }
+                    Ok(true) if status.peek().as_str() == "正在清空弹幕…" => {
+                        status.set("已清空弹幕".into())
+                    }
+                    Ok(true) => {}
+                    _ => status.set("弹幕加载失败，请重新导入或选择剧集".into()),
+                }
+            });
+        }
+    });
+    let import_cancel = cancel.clone();
+    let import = move |_| {
+        if *busy.peek() {
+            return;
+        }
+        busy.set(true);
+        let cancel = import_cancel.clone();
+        spawn(async move {
+            let Some(file) = rfd::AsyncFileDialog::new()
+                .add_filter("Bilibili 弹幕 XML", &["xml"])
+                .pick_file()
+                .await
+            else {
+                busy.set(false);
+                return;
+            };
+            if cancel.is_cancelled() {
+                return;
+            }
+            let name = file.file_name().to_owned();
+            let result: Result<Vec<Value>> = async {
+                use tokio::io::AsyncReadExt;
+                let file = tokio::fs::File::open(file.path()).await?;
+                let mut bytes = Vec::new();
+                file.take((crate::danmaku::MAX_XML_BYTES + 1) as u64)
+                    .read_to_end(&mut bytes)
+                    .await?;
+                crate::danmaku::parse_bilibili_xml(&bytes)
+            }
+            .await;
+            if cancel.is_cancelled() {
+                return;
+            }
+            match result {
+                Ok(items) => {
+                    origin.set(format!("本地弹幕：{name}"));
+                    danmaku.set(items);
+                    status.set("弹幕已读取，等待播放器加载…".into());
+                }
+                Err(error) => status.set(format!("本地弹幕导入失败：{error:#}")),
+            }
+            busy.set(false);
+        });
+    };
+    let search_cancel = cancel.clone();
+    let search = move |_| {
+        if *busy.peek() {
+            return;
+        }
+        let title = keyword.peek().trim().to_owned();
+        if title.is_empty() {
+            status.set("请输入要搜索的作品名".into());
+            return;
+        }
+        let cancel = search_cancel.clone();
+        busy.set(true);
+        candidates.set(Vec::new());
+        episodes.set(Vec::new());
+        status.set("正在搜索在线弹幕…".into());
+        spawn(async move {
+            let result = ui.backend().danmaku.search(&title, &cancel).await;
+            if cancel.is_cancelled() {
+                return;
+            }
+            match result {
+                Ok(items) => {
+                    let count = items.len();
+                    candidates.set(items);
+                    status.set(if count == 0 {
+                        "没有找到作品，请修改名称重试".into()
+                    } else {
+                        format!("在线搜索到 {count} 个作品，请选择作品")
+                    });
+                }
+                Err(error) => status.set(format!("在线弹幕搜索失败：{error:#}")),
+            }
+            busy.set(false);
+        });
+    };
+    let enabled = flag(&ui.settings.read()["danmaku"]["enabled"], true);
+    rsx! {
+        div { class: "danmaku-panel",
+            div { class: "section-head",
+                div { class: "section-title", "弹幕" }
+                div { class: "hstack",
+                    button { class: "btn btn-sm", disabled: *busy.read(), onclick: import, "导入 XML" }
+                    button { class: "btn btn-sm", disabled: *busy.read() || danmaku.read().is_empty(), onclick: move |_| { danmaku.set(Vec::new()); origin.set(String::new()); status.set(if session.peek().is_empty() { "已清空弹幕" } else { "正在清空弹幕…" }.into()); }, "清空" }
+                }
+            }
+            div { class: "hstack",
+                input { class: "input", aria_label: "弹幕作品名", placeholder: "搜索弹幕作品名", value: "{keyword}", disabled: *busy.read() || !enabled, oninput: move |event| keyword.set(event.value()) }
+                button { class: "btn btn-sm", disabled: *busy.read() || !enabled, onclick: search, if *busy.read() { span { class: "spin" } } "在线搜索" }
+            }
+            if !enabled { div { class: "field-hint", "在线弹幕已关闭，可在「设置 → 通用 → 弹幕服务」开启。" } }
+            if !status.read().is_empty() { div { class: "field-hint", role: "status", "{status}" } }
+            if !candidates.read().is_empty() {
+                div { class: "danmaku-candidates",
+                    for candidate in candidates.read().iter().cloned() {
+                        {
+                            let id = s(&candidate, "id");
+                            let label = s(&candidate, "title");
+                            let display_label = label.clone();
+                            let cancel = cancel.clone();
+                            rsx! { button { class: "btn btn-sm", disabled: *busy.read() || !enabled, onclick: move |_| {
+                                if *busy.peek() { return; }
+                                busy.set(true);
+                                episodes.set(Vec::new());
+                                status.set("正在获取作品剧集…".into());
+                                let id = id.clone(); let label = label.clone(); let cancel = cancel.clone();
+                                spawn(async move {
+                                    let result = ui.backend().danmaku.episodes(&id, &cancel).await;
+                                    if cancel.is_cancelled() { return; }
+                                    match result {
+                                        Ok(items) => { let empty = items.is_empty(); episodes.set(items); status.set(if empty { format!("作品「{label}」没有可用剧集") } else { format!("已选择作品：{label}，请选择剧集") }); }
+                                        Err(error) => status.set(format!("获取剧集失败：{error:#}")),
+                                    }
+                                    busy.set(false);
+                                });
+                            }, "{display_label}" } }
+                        }
+                    }
+                }
+            }
+            if !episodes.read().is_empty() {
+                div { class: "danmaku-episodes",
+                    for item in episodes.read().iter().cloned() {
+                        {
+                            let id = s(&item, "id");
+                            let label = s(&item, "title");
+                            let display_label = label.clone();
+                            let cancel = cancel.clone();
+                            rsx! { button { class: "chip", disabled: *busy.read() || !enabled, onclick: move |_| {
+                                if *busy.peek() { return; }
+                                busy.set(true);
+                                status.set("正在获取在线弹幕…".into());
+                                let id = id.clone(); let label = label.clone(); let cancel = cancel.clone();
+                                spawn(async move {
+                                    let result = ui.backend().danmaku.comments(&id, &cancel).await;
+                                    if cancel.is_cancelled() { return; }
+                                    match result {
+                                        Ok(items) => { let empty = items.is_empty(); origin.set(format!("在线弹幕：{label}")); danmaku.set(items); status.set(if empty { "这个剧集没有可用弹幕" } else { "弹幕已获取，等待播放器加载…" }.into()); }
+                                        Err(error) => status.set(format!("在线弹幕加载失败：{error:#}")),
+                                    }
+                                    busy.set(false);
+                                });
+                            }, "{display_label}" } }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

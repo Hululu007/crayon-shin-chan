@@ -180,7 +180,7 @@ impl Store {
     }
 
     pub fn settings(&self) -> Result<Value> {
-        let mut defaults = json!({"concurrency":8,"timeout":20,"userAgent":crate::http::DEFAULT_UA,"accent":"#2563EB","density":"compact","sidebarCollapsed":false,"filterCommentary":true,"superResolution":"auto","externalPlayer":{"command":"","args":["{url}"],"prefer":["PotPlayer","mpv","VLC"]},"window":{"width":1440,"height":900},"ai":{"apiKey":"","model":"deepseek-flash","baseUrl":""}});
+        let mut defaults = json!({"concurrency":8,"timeout":20,"userAgent":crate::http::DEFAULT_UA,"accent":"#2563EB","density":"compact","sidebarCollapsed":false,"filterCommentary":true,"superResolution":"auto","danmaku":{"enabled":true,"baseUrl":""},"externalPlayer":{"command":"","args":["{url}"],"prefer":["PotPlayer","mpv","VLC"]},"window":{"width":1440,"height":900},"ai":{"apiKey":"","model":"deepseek-flash","baseUrl":""}});
         merge(&mut defaults, &self.read("settings", json!({}))?);
         if !valid_super_resolution(&defaults["superResolution"]) {
             defaults["superResolution"] = json!("auto");

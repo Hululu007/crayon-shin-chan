@@ -8,7 +8,7 @@ Windows 影视聚合客户端，支持 TVBox 配置订阅。当前桌面界面�
 
 | 项目 | 当前说明 |
 |---|---|
-| 版本 | **v0.1.12 · Rust 桌面版**，下载与发布状态以 [Releases](https://github.com/byqianye/crayon-shin-chan/releases) 为准 |
+| 版本 | **v0.1.13 · Rust 桌面版**，下载与发布状态以 [Releases](https://github.com/byqianye/crayon-shin-chan/releases) 为准 |
 | 平台 | Windows x64，需要 Microsoft Edge WebView2 Runtime |
 | 播放 | HLS、FLV / TS、DASH、普通 MP4；内置播放与外部播放器 |
 | 实时超分 | 自动、关闭、轻量、FSR 均衡、FSR 高画质；根据实际负载升降档 |
@@ -32,12 +32,12 @@ Windows 影视聚合客户端，支持 TVBox 配置订阅。当前桌面界面�
 
 ## 下载安装与升级
 
-从 [Releases](https://github.com/byqianye/crayon-shin-chan/releases) 下载同一版本的文件；v0.1.12 的文件命名如下：
+从 [Releases](https://github.com/byqianye/crayon-shin-chan/releases) 下载同一版本的文件；v0.1.13 的文件命名如下：
 
 | 文件 | 用途 |
 |---|---|
-| `CrayonShinChan-0.1.12-rust-x64.exe` | NSIS 安装版，提供桌面、开始菜单快捷方式与卸载入口 |
-| `CrayonShinChan-0.1.12-rust-x64.zip` | 免安装版，完整解压后运行 `crayon-rust.exe` |
+| `CrayonShinChan-0.1.13-rust-x64.exe` | NSIS 安装版，提供桌面、开始菜单快捷方式与卸载入口 |
+| `CrayonShinChan-0.1.13-rust-x64.zip` | 免安装版，完整解压后运行 `crayon-rust.exe` |
 | `SHA256SUMS-rust.txt` | 安装包与 ZIP 的 SHA256 校验值 |
 
 默认安装目录为 `%LOCALAPPDATA%\Programs\crayon-shin-chan-rust`，可在向导中改为当前用户可写目录。普通使用不需要安装 Rust、Node.js 或 Java；系统缺少 WebView2 Runtime 时，从 [Microsoft 官网](https://developer.microsoft.com/microsoft-edge/webview2/) 安装。程序尚未代码签名，Windows SmartScreen 可能显示发布者未知。
@@ -93,6 +93,7 @@ Rust HTTP 适配器复用分类、搜索、详情、缓存和播放器，按需�
 ## 播放与 Spider 支持边界
 
 - 内置播放器使用 hls.js、mpegts.js 和 Shaka 处理 HLS、FLV / TS 与 DASH，不做本地转码。浅探测最多采样前 4KiB，识别与连通性不等于解码能力；编码和 MSE 支持取决于 WebView2，不承诺 DRM 授权支持。
+- 点播播放页支持导入本地 Bilibili XML 弹幕，也支持在「设置 → 通用 → 弹幕服务」填写弹弹 play 兼容服务后在线搜索作品、选择剧集并加载弹幕。请求由 Rust 网络层发出，切集会销毁旧播放器会话并清空上一集弹幕；未配置服务地址时在线功能会明确提示。
 - 真正的 mpv 通过 IPC 回传进度、暂停和结束；其他播放器（包括 mpv.net 包装器）独立启动，不承诺进度回传。自定义安装位置可能需要手填。
 - 带 Spider 文件的 `csp_*` jar / dex 由独立 JVM 处理首页、分类、搜索、详情、播放、取消和重启。第三方 jar 是可执行代码，独立 JVM 不是安全沙箱。
 - Python / JavaScript Spider、依赖浏览器的实现、DexNative 加固和 `Pan.init` 递归仍有兼容边界；上游 TLS、超时、空字段、过期签名和媒体断连也可能使站点失败。
@@ -129,7 +130,7 @@ pnpm spider:runtime
 
 2026-11-29 开发验证中，130 项 Rust 测试通过，另 4 项需真实 mpv 或公网条件的测试显式忽略；关闭默认功能的完整回归、60 项 JavaScript 契约、45 项本机 CI 约束检查、fmt、all-targets check、严格 Clippy 和 debug / release 桌面构建通过。构建、GPU / WebView2 验收及打包命令详见 [Rust 文档](native-rust/README.md#构建与验证)。这些本机记录不等于本次 GitHub Actions、正式发布或安装验收已完成。
 
-旧 `src/` 保留作功能、样式与数据契约对照；`pnpm dev:electron`、`pnpm typecheck`、`pnpm build`、`pnpm build:win:electron` 和 `pnpm build:win:lite` 属于 Electron 对照流程，不是 v0.1.12 发布目标。构建输出和依赖缓存不提交到 Git。
+旧 `src/` 保留作功能、样式与数据契约对照；`pnpm dev:electron`、`pnpm typecheck`、`pnpm build`、`pnpm build:win:electron` 和 `pnpm build:win:lite` 属于 Electron 对照流程，不是 v0.1.13 发布目标。构建输出和依赖缓存不提交到 Git。
 
 ## CI、发布与许可
 

@@ -1,5 +1,6 @@
 import Artplayer from 'artplayer'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import artplayerPluginDanmuku, { type Danmu, type Result as DanmakuPlugin } from 'artplayer-plugin-danmuku'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { EmptyState } from '@/components/EmptyState'
 import { AiSummary } from '@/components/AiSummary'
@@ -9,6 +10,28 @@ import { detailKey, findSourceGroup, useApp } from '@/store/useApp'
 import { createArt } from '@/utils/artplayer'
 import { isDirectMedia, isHls, pickPlayableLine } from '@/utils/media'
 import { trackPlaybackHistory } from '@/utils/playbackHistory'
+
+export function parseDanmakuXml(xml: string): Danmu[] {
+  const parsed = new DOMParser().parseFromString(xml, 'application/xml')
+  if (parsed.getElementsByTagName('parsererror').length) throw new Error('XML 格式无效。')
+  const comments: Danmu[] = []
+  for (const node of Array.from(parsed.getElementsByTagName('d'))) {
+    const fields = node.getAttribute('p')?.split(',') ?? []
+    const text = node.textContent?.trim() ?? ''
+    if (fields.length < 4 || !text) continue
+    const time = Number(fields[0])
+    const mode = Number(fields[1])
+    const color = Number(fields[3])
+    if (!fields[0].trim() || !Number.isFinite(time) || time < 0) throw new Error('弹幕时间必须是非负有限数。')
+    if (!/^\d+$/.test(fields[1].trim()) || !Number.isInteger(mode) || mode > 255) throw new Error('弹幕模式无效。')
+    if (!/^\d+$/.test(fields[3].trim()) || !Number.isInteger(color) || color > 0xFFFFFF) throw new Error('弹幕颜色超出 RGB 范围。')
+    // Plugin 5.3.0 treats time: 0 as a new comment at the current playback position.
+    comments.push({ text, time: time === 0 ? Number.EPSILON : time, mode: mode === 4 ? 2 : mode === 5 ? 1 : 0, color: '#' + color.toString(16).padStart(6, '0').toUpperCase() })
+    if (comments.length > 50_000) throw new Error('弹幕超过 50,000 条，暂不支持导入。')
+  }
+  if (!comments.length) throw new Error('没有找到 Bilibili 格式的弹幕。')
+  return comments
+}
 
 export function Player(): JSX.Element {
   const params = useParams()
@@ -30,6 +53,9 @@ export function Player(): JSX.Element {
 
   const containerRef = useRef<HTMLDivElement>(null)
   const artRef = useRef<Artplayer | null>(null)
+  const danmakuInputRef = useRef<HTMLInputElement>(null)
+  const danmakuBusyRef = useRef(false)
+  const danmakuImportIdRef = useRef(0)
 
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -39,6 +65,8 @@ export function Player(): JSX.Element {
   const [resolving, setResolving] = useState(false)
   /** 这一次是靠哪条路换出的地址，或者为什么没换出来 */
   const [resolveNote, setResolveNote] = useState('')
+  const [danmakuFileName, setDanmakuFileName] = useState('')
+  const [loadingDanmaku, setLoadingDanmaku] = useState(false)
 
   const detail = details[detailKey(siteKey, vodId)]
   const site = sites.find((s) => s.key === siteKey)
@@ -87,6 +115,8 @@ export function Player(): JSX.Element {
     setError('')
     setResolving(false)
     setResolveNote('')
+    setDanmakuFileName('')
+    setLoadingDanmaku(false)
 
     let alive = true
     let art: Artplayer | null = null
@@ -94,7 +124,12 @@ export function Player(): JSX.Element {
     const raw = episode.url
 
     const mount = (url: string): void => {
-      art = createArt(el, { url, referer, accent: settings?.accent })
+      art = createArt(el, {
+        url,
+        referer,
+        accent: settings?.accent,
+        plugins: [artplayerPluginDanmuku({ danmuku: [], emitter: false })]
+      })
       artRef.current = art
       art.on('video:error', () => {
         setError('视频加载失败，可能是地址已失效、需要 Referer，或者需要解析接口。')
@@ -147,6 +182,8 @@ export function Player(): JSX.Element {
 
     return () => {
       alive = false
+      danmakuImportIdRef.current++
+      danmakuBusyRef.current = false
       stopTracking?.()
       artRef.current = null
       art?.destroy(false)
@@ -154,6 +191,48 @@ export function Player(): JSX.Element {
     // 不依赖整个 detail 对象，缓存更新时仍应保留正在播放的实例。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [episode?.url, referer, settings?.accent, siteKey, vodId, lineIndex, epIndex, line?.name, recordHistory, notify])
+
+  const importDanmakuFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file || danmakuBusyRef.current) return
+
+    const targetArt = artRef.current
+    const plugin = targetArt?.plugins.artplayerPluginDanmuku as DanmakuPlugin | undefined
+    if (!targetArt || targetArt.isDestroy || !plugin) {
+      notify('播放器还没准备好，请稍后再导入弹幕。', 'warn')
+      return
+    }
+
+    const importId = ++danmakuImportIdRef.current
+    danmakuBusyRef.current = true
+    setLoadingDanmaku(true)
+    let replacing = false
+    try {
+      if (file.size > 20 * 1024 * 1024) throw new Error('文件超过 20 MB，暂不支持导入。')
+      const xml = await file.text()
+      if (artRef.current !== targetArt || targetArt.isDestroy || danmakuImportIdRef.current !== importId) return
+
+      const comments = parseDanmakuXml(xml)
+      replacing = true
+      plugin.config({ danmuku: comments })
+      await plugin.load()
+      if (artRef.current !== targetArt || targetArt.isDestroy || danmakuImportIdRef.current !== importId) return
+      setDanmakuFileName(file.name)
+      notify('已加载 ' + comments.length.toLocaleString() + ' 条弹幕。', 'success')
+    } catch (err) {
+      if (artRef.current === targetArt && danmakuImportIdRef.current === importId) {
+        if (replacing) setDanmakuFileName('')
+        notify('弹幕文件加载失败：' + (err as Error).message, 'danger')
+      }
+    } finally {
+      if (artRef.current === targetArt && danmakuImportIdRef.current === importId) {
+        danmakuBusyRef.current = false
+        setLoadingDanmaku(false)
+      }
+    }
+  }
 
   /** Spider 剧集地址是惰性伪链接，复制/外部播放前先换成真实播放地址 */
   const resolvePlayableAddress = useCallback(async (): Promise<string | null> => {
@@ -356,6 +435,28 @@ export function Player(): JSX.Element {
             >
               下一集 <Icon name="chevron-right" size={13} />
             </button>
+            <input
+              ref={danmakuInputRef}
+              className="player-danmaku-input"
+              type="file"
+              accept=".xml,application/xml,text/xml"
+              hidden
+              onChange={(event) => void importDanmakuFile(event)}
+            />
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={resolving || loadingDanmaku}
+              onClick={() => danmakuInputRef.current?.click()}
+            >
+              {loadingDanmaku ? <span className="spin" /> : null}
+              {loadingDanmaku ? '正在导入…' : '导入弹幕 XML'}
+            </button>
+            {danmakuFileName ? (
+              <span className="player-danmaku-status text-3 fs-12" title={danmakuFileName}>
+                已加载：{danmakuFileName}
+              </span>
+            ) : null}
             <span className="grow" />
             <button type="button" className="btn btn-sm" onClick={() => void openExternal()}>
               <Icon name="external" size={13} /> 外部播放器

@@ -1,6 +1,6 @@
 {
   "name": "crayon-shin-chan",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "蜡笔小新 - Windows 影视聚合客户端",
   "main": "./out/main/index.js",
   "license": "MIT",
@@ -42,6 +42,7 @@
   },
   "dependencies": {
     "artplayer": "^5.4.0",
+    "artplayer-plugin-danmuku": "5.3.0",
     "cheerio": "^1.2.0",
     "domhandler": "5.0.3",
     "hls.js": "^1.7.3",
