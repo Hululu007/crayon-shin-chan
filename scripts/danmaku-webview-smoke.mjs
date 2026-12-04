@@ -72,7 +72,7 @@ async function run() {
     report.ok = report.renderer?.ok === true && fixture.faults.length === 0 && report.unexpectedPageErrors.length === 0
   } catch (error) {
     report.error = { message: error?.message, stack: error?.stack }
-    try { report.renderer = await evaluate('({ ...window.__crayonDanmakuSmokeEvidence, body: document.body.innerText.slice(-6000) })', 2000) } catch (evidenceError) { report.evidenceError = String(evidenceError) }
+    try { report.renderer = await evaluate('(() => { const art = window.__crayonPlayers?.get(window.__crayonActiveSession), video = art?.video; return { ...window.__crayonDanmakuSmokeEvidence, media: video && { currentTime: video.currentTime, duration: String(video.duration), paused: video.paused, ended: video.ended, readyState: video.readyState, networkState: video.networkState, width: video.videoWidth, error: video.error?.message }, body: document.body.innerText.slice(-6000) } })()', 2000) } catch (evidenceError) { report.evidenceError = String(evidenceError) }
   } finally {
     clearTimeout(watchdog); socket?.close(); rejectPending(new Error('Smoke finished'))
     report.fixtureRequests = fixture?.requests; report.fixtureFaults = fixture?.faults
