@@ -295,6 +295,7 @@ impl Media {
                 .user_agent(DEFAULT_UA)
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(Duration::from_secs(15))
+                .read_timeout(Duration::from_secs(120))
                 .build()?,
             manifests: dash_manifest::InlineManifests::default(),
             hls_contexts: hls_context::HlsContexts::default(),
@@ -532,7 +533,7 @@ impl Media {
                 outcome = tokio::time::timeout(timeout, operation) => match outcome {
                     Err(_) => Some(("timeout", "媒体诊断超时")),
                     Ok(Err(error)) => {
-                        if error.chain().any(|v| v.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_timeout)) {
+                        if error.chain().any(|v| v.is::<tokio::time::error::Elapsed>() || v.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_timeout)) {
                             Some(("timeout", "媒体诊断超时"))
                         } else {
                             Some(("network", "媒体网络请求或读取失败"))
@@ -1085,13 +1086,8 @@ impl Media {
             if let Some(range) = range {
                 headers.insert(header::RANGE, range.parse()?);
             }
-            let response = self
-                .client
-                .get(address.clone())
-                .headers(headers)
-                .timeout(timeout)
-                .send()
-                .await?;
+            let response =
+                stream_request(self.client.get(address.clone()).headers(headers), timeout).await?;
             if response.status().is_redirection() {
                 let target = response
                     .headers()
@@ -1105,6 +1101,19 @@ impl Media {
         }
         bail!("媒体重定向次数过多")
     }
+}
+
+async fn stream_request(
+    request: reqwest::RequestBuilder,
+    header_timeout: Duration,
+) -> Result<reqwest::Response> {
+    // A total request deadline also cuts off healthy long-running media bodies.
+    // The client bounds idle reads; only response preparation has a total deadline.
+    tokio::time::timeout(header_timeout, request.send())
+        .await
+        .context("媒体响应头超时")?
+        .map_err(reqwest::Error::without_url)
+        .context("媒体上游请求失败")
 }
 
 pub struct MediaProxy {
@@ -1245,125 +1254,131 @@ async fn proxy_request(
         } else {
             address.as_str()
         };
-        let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
-        let response = match context.as_ref() {
-            Some(context) => {
-                state
-                    .media
-                    .upstream_scoped(
-                        target,
-                        range,
-                        Duration::from_secs(20),
-                        Some(&context.headers),
-                    )
-                    .await?
+        let prepare_timeout = Duration::from_secs(if context.is_some() { 20 } else { 120 });
+        tokio::time::timeout(prepare_timeout, async {
+            let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+            let response = match context.as_ref() {
+                Some(context) => {
+                    state
+                        .media
+                        .upstream_scoped(
+                            target,
+                            range,
+                            Duration::from_secs(20),
+                            Some(&context.headers),
+                        )
+                        .await?
+                }
+                None => state.media.upstream(target, range).await?,
+            };
+            let status = response.status();
+            let final_url = response.url().to_string();
+            let content_type = response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("application/octet-stream")
+                .to_owned();
+            let detected = identify(&final_url, &content_type, &[]);
+            let mut playlist = detected["kind"] == "hls";
+            let length = response.content_length();
+            let strip_ts_prefix = context.as_ref().is_some_and(|context| {
+                matches!(context.transform, hls_context::Transform::Dm84TsPrefix)
+            }) && method == axum::http::Method::GET
+                && status == StatusCode::OK
+                && range.is_none()
+                && !response.headers().contains_key(header::CONTENT_RANGE);
+            let mut out = Response::builder()
+                .status(status)
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .header(
+                    header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                    "Content-Length,Content-Range,Accept-Ranges,X-Crayon-Media-Url",
+                )
+                .header("X-Crayon-Media-Url", spider::encode(&final_url))
+                .header(header::CACHE_CONTROL, "no-store");
+            for key in [header::ACCEPT_RANGES, header::CONTENT_RANGE] {
+                if strip_ts_prefix && key == header::ACCEPT_RANGES {
+                    continue;
+                }
+                if let Some(value) = response.headers().get(&key) {
+                    out = out.header(key, value);
+                }
             }
-            None => state.media.upstream(target, range).await?,
-        };
-        let status = response.status();
-        let final_url = response.url().to_string();
-        let content_type = response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("application/octet-stream")
-            .to_owned();
-        let detected = identify(&final_url, &content_type, &[]);
-        let mut playlist = detected["kind"] == "hls";
-        let length = response.content_length();
-        let strip_ts_prefix = context.as_ref().is_some_and(|context| {
-            matches!(context.transform, hls_context::Transform::Dm84TsPrefix)
-        }) && method == axum::http::Method::GET
-            && status == StatusCode::OK
-            && range.is_none()
-            && !response.headers().contains_key(header::CONTENT_RANGE);
-        let mut out = Response::builder()
-            .status(status)
-            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-            .header(
-                header::ACCESS_CONTROL_EXPOSE_HEADERS,
-                "Content-Length,Content-Range,Accept-Ranges,X-Crayon-Media-Url",
-            )
-            .header("X-Crayon-Media-Url", spider::encode(&final_url))
-            .header(header::CACHE_CONTROL, "no-store");
-        for key in [header::ACCEPT_RANGES, header::CONTENT_RANGE] {
-            if strip_ts_prefix && key == header::ACCEPT_RANGES {
-                continue;
+            if method == axum::http::Method::HEAD {
+                if !playlist && let Some(length) = length {
+                    out = out.header(header::CONTENT_LENGTH, length);
+                }
+                return Ok(out
+                    .header(header::CONTENT_TYPE, content_type)
+                    .body(Body::empty())?);
             }
-            if let Some(value) = response.headers().get(&key) {
-                out = out.header(key, value);
+            let mut chunks = response.bytes_stream();
+            let mut prefix = Vec::new();
+            if detected["kind"] == "unknown" && status.is_success() {
+                let mut sample = Vec::with_capacity(SAMPLE_LIMIT);
+                while let Some(chunk) = chunks.next().await {
+                    let chunk = chunk?;
+                    let count = chunk.len().min(SAMPLE_LIMIT - sample.len());
+                    sample.extend_from_slice(&chunk[..count]);
+                    prefix.push(chunk);
+                    let found = identify(&final_url, &content_type, &sample);
+                    if found["kind"] == "hls" && found["confidence"] == "signature" {
+                        playlist = true;
+                        break;
+                    }
+                    let candidate = sample.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&sample);
+                    let candidate = candidate.trim_ascii_start();
+                    if sample.len() == SAMPLE_LIMIT
+                        || (!b"#EXTM3U".starts_with(candidate)
+                            && ![0xef, 0xbb, 0xbf].starts_with(&sample))
+                    {
+                        break;
+                    }
+                }
             }
-        }
-        if method == axum::http::Method::HEAD {
-            if !playlist && let Some(length) = length {
+            let mut chunks =
+                stream::iter(prefix.into_iter().map(Ok::<_, reqwest::Error>)).chain(chunks);
+            if playlist && status.is_success() {
+                let mut bytes = Vec::new();
+                while let Some(chunk) = chunks.next().await {
+                    let chunk = chunk?;
+                    let limit = if context.is_some() { 2 } else { 5 } * 1024 * 1024;
+                    if bytes.len() + chunk.len() > limit {
+                        bail!("播放列表超过 {}MiB 上限", limit / 1024 / 1024);
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+                let body = if let (Some(context), Some(id)) =
+                    (context.as_ref(), context_id.as_deref())
+                {
+                    let text = std::str::from_utf8(&bytes).context("原生 HLS 清单不是 UTF-8")?;
+                    let transformed = context.transform.playlist(text, &final_url)?;
+                    rewrite_playlist_using(&transformed, &final_url, |target| {
+                        format!("{}&hls={id}", proxy_url(&state.base, target))
+                    })
+                } else {
+                    rewrite_playlist(&String::from_utf8_lossy(&bytes), &final_url, &state.base)
+                };
+                return Ok(out
+                    .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")
+                    .body(Body::from(body))?);
+            }
+            if strip_ts_prefix {
+                return Ok(out
+                    .header(header::CONTENT_TYPE, content_type)
+                    .body(ts_prefix::body(chunks))?);
+            }
+            if let Some(length) = length {
                 out = out.header(header::CONTENT_LENGTH, length);
             }
-            return Ok(out
-                .header(header::CONTENT_TYPE, content_type)
-                .body(Body::empty())?);
-        }
-        let mut chunks = response.bytes_stream();
-        let mut prefix = Vec::new();
-        if detected["kind"] == "unknown" && status.is_success() {
-            let mut sample = Vec::with_capacity(SAMPLE_LIMIT);
-            while let Some(chunk) = chunks.next().await {
-                let chunk = chunk?;
-                let count = chunk.len().min(SAMPLE_LIMIT - sample.len());
-                sample.extend_from_slice(&chunk[..count]);
-                prefix.push(chunk);
-                let found = identify(&final_url, &content_type, &sample);
-                if found["kind"] == "hls" && found["confidence"] == "signature" {
-                    playlist = true;
-                    break;
-                }
-                let candidate = sample.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&sample);
-                let candidate = candidate.trim_ascii_start();
-                if sample.len() == SAMPLE_LIMIT
-                    || (!b"#EXTM3U".starts_with(candidate)
-                        && ![0xef, 0xbb, 0xbf].starts_with(&sample))
-                {
-                    break;
-                }
-            }
-        }
-        let mut chunks =
-            stream::iter(prefix.into_iter().map(Ok::<_, reqwest::Error>)).chain(chunks);
-        if playlist && status.is_success() {
-            let mut bytes = Vec::new();
-            while let Some(chunk) = chunks.next().await {
-                let chunk = chunk?;
-                let limit = if context.is_some() { 2 } else { 5 } * 1024 * 1024;
-                if bytes.len() + chunk.len() > limit {
-                    bail!("播放列表超过 {}MiB 上限", limit / 1024 / 1024);
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            let body = if let (Some(context), Some(id)) = (context.as_ref(), context_id.as_deref())
-            {
-                let text = std::str::from_utf8(&bytes).context("原生 HLS 清单不是 UTF-8")?;
-                let transformed = context.transform.playlist(text, &final_url)?;
-                rewrite_playlist_using(&transformed, &final_url, |target| {
-                    format!("{}&hls={id}", proxy_url(&state.base, target))
-                })
-            } else {
-                rewrite_playlist(&String::from_utf8_lossy(&bytes), &final_url, &state.base)
-            };
-            return Ok(out
-                .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")
-                .body(Body::from(body))?);
-        }
-        if strip_ts_prefix {
-            return Ok(out
-                .header(header::CONTENT_TYPE, content_type)
-                .body(ts_prefix::body(chunks))?);
-        }
-        if let Some(length) = length {
-            out = out.header(header::CONTENT_LENGTH, length);
-        }
-        Ok::<_, anyhow::Error>(
-            out.header(header::CONTENT_TYPE, content_type)
-                .body(Body::from_stream(chunks))?,
-        )
+            Ok::<_, anyhow::Error>(
+                out.header(header::CONTENT_TYPE, content_type)
+                    .body(Body::from_stream(chunks))?,
+            )
+        })
+        .await
+        .context("媒体响应准备超时")?
     };
     let result = tokio::select! { biased;
         _ = state.cancel.cancelled() => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
@@ -1554,6 +1569,109 @@ fn playback_variants(result: &Value) -> Result<Vec<Value>> {
         bail!("默认播放地址不在原生清晰度列表中");
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod stream_timeout_tests {
+    use super::*;
+
+    fn media() -> (tempfile::TempDir, Media) {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Arc::new(crate::storage::Store::open(folder.path()).unwrap());
+        let sources = Arc::new(crate::sources::Sources::new(store).unwrap());
+        (
+            folder,
+            Media::new(Arc::new(Catalogue::new(sources))).unwrap(),
+        )
+    }
+
+    async fn server(app: Router) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/video.mp4", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (address, task)
+    }
+
+    #[tokio::test]
+    async fn healthy_media_body_can_outlive_the_response_header_deadline() {
+        let (_folder, media) = media();
+        let app = Router::new().fallback(get(|| async {
+            let chunks = stream::unfold(0, |index| async move {
+                if index == 8 {
+                    return None;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                Some((Ok::<_, std::io::Error>(vec![index; 1024]), index + 1))
+            });
+            Response::builder()
+                .header(header::CONTENT_TYPE, "video/mp4")
+                .body(Body::from_stream(chunks))
+                .unwrap()
+        }));
+        let (address, server) = server(app).await;
+        let result = async {
+            media
+                .upstream_timeout(&address, None, Duration::from_millis(300))
+                .await?
+                .bytes()
+                .await
+                .map_err(anyhow::Error::from)
+        }
+        .await;
+        server.abort();
+        let _ = server.await;
+        assert_eq!(result.unwrap().len(), 8 * 1024);
+    }
+
+    #[tokio::test]
+    async fn stalled_media_body_still_has_a_read_deadline() {
+        let (_folder, mut media) = media();
+        media.client = reqwest::Client::builder()
+            .read_timeout(Duration::from_millis(100))
+            .build()
+            .unwrap();
+        let app = Router::new().fallback(get(|| async {
+            let chunks = stream::once(async { Ok::<_, std::io::Error>(vec![0; 1024]) })
+                .chain(stream::pending());
+            Body::from_stream(chunks)
+        }));
+        let (address, server) = server(app).await;
+        let response = media
+            .upstream_timeout(&address, None, Duration::from_secs(2))
+            .await
+            .unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(3), response.bytes()).await;
+        server.abort();
+        let _ = server.await;
+        assert!(result.unwrap().unwrap_err().is_timeout());
+    }
+
+    #[tokio::test]
+    async fn media_response_headers_and_diagnostics_remain_time_bounded() {
+        let (_folder, media) = media();
+        let app = Router::new().fallback(get(|| async {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            "late"
+        }));
+        let (address, server) = server(app).await;
+        let response = tokio::time::timeout(
+            Duration::from_secs(1),
+            media.upstream_timeout(&address, None, Duration::from_millis(50)),
+        )
+        .await;
+        let report = media
+            .inspect_timeout(
+                &address,
+                Duration::from_millis(50),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        server.abort();
+        let _ = server.await;
+        assert!(response.unwrap().is_err());
+        assert_eq!(report["errorCategory"], "timeout");
+    }
 }
 
 #[cfg(test)]

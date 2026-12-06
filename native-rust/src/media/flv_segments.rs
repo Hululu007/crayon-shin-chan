@@ -451,15 +451,15 @@ pub(super) async fn proxy(
             if let Some(range) = &range {
                 upstream_headers.insert(header::RANGE, range.parse()?);
             }
-            let response = state
-                .media
-                .client
-                .get(url.clone())
-                .headers(upstream_headers)
-                .timeout(Duration::from_secs(120))
-                .send()
-                .await
-                .map_err(reqwest::Error::without_url)?;
+            let response = super::stream_request(
+                state
+                    .media
+                    .client
+                    .get(url.clone())
+                    .headers(upstream_headers),
+                Duration::from_secs(120),
+            )
+            .await?;
             if response.status().is_redirection() {
                 let location = response
                     .headers()
