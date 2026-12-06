@@ -150,7 +150,7 @@ pub fn detail(input: &str, site: &Value, address: &str) -> Result<Value> {
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ");
-            episodes.push(json!({"name":if label.is_empty(){format!("第{}集",episodes.len()+1)}else{label},"url":url,"index":episodes.len()}));
+            episodes.push(json!({"name":if label.is_empty(){format!("第{}集",episodes.len()+1)}else{label},"url":absolutize(url, address),"index":episodes.len()}));
         }
         episodes
     };

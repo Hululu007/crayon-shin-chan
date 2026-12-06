@@ -74,7 +74,8 @@ pub fn parse_payload(input: &str) -> Result<Value> {
             Err(_) => {
                 let start = input.find('{').context("返回内容不是合法 JSON")?;
                 let end = input.rfind('}').context("返回内容不是合法 JSON")?;
-                serde_json::from_str(&input[start..=end]).context("返回内容不是合法 JSON")?
+                let wrapped = input.get(start..=end).context("返回内容不是合法 JSON")?;
+                serde_json::from_str(wrapped).context("返回内容不是合法 JSON")?
             }
         };
         if !payload.is_object()

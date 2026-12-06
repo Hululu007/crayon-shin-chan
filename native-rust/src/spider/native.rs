@@ -1061,6 +1061,9 @@ struct NativeCloud {
 impl NativeCloud {
     fn new(site: &Value, store: Arc<crate::storage::Store>) -> Result<Self> {
         let mut ali_site = site.clone();
+        if matches!(kind(site), Some(Kind::Duopan)) {
+            ali_site["ext"] = json!("");
+        }
         if ali_site["native"].is_null() {
             ali_site["native"] = json!({});
         }

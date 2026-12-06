@@ -67,6 +67,7 @@ impl Fixture {
         let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(dir.path()).unwrap());
+        store.allow_loopback_account_origin(&base).unwrap();
         let accounts = Accounts::new(store.clone());
         accounts
             .set_primary(Provider::Quark, "__pus=quark-private")
@@ -227,6 +228,36 @@ async fn detail_groups_two_shares_per_provider_and_preserves_native_targets_and_
             call.headers.get("authorization").is_none() && call.headers.get("x-private").is_none()
         );
     }
+}
+
+#[tokio::test]
+async fn object_and_json_string_ext_initialize_before_discovery_requests() {
+    let f = Fixture::new().await;
+    let ext = json!({"site":"http://127.0.0.1:1","site_urls":[f.base]});
+    for (key, ext) in [
+        ("object-ext", ext.clone()),
+        ("string-ext", json!(ext.to_string())),
+    ] {
+        let mut site = f.site();
+        site["key"] = json!(key);
+        site["native"].as_object_mut().unwrap().remove("baseUrl");
+        site["ext"] = ext;
+        let initialized = f
+            .spider
+            .call(&site, "init", json!({}), 5.0, &CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(initialized["initialized"], true);
+        let home = f
+            .spider
+            .call(&site, "home", json!({}), 5.0, &CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(home["list"][0]["vod_name"], "影片标题");
+    }
+    let calls = f.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|call| call.path == "/"));
 }
 
 #[tokio::test]
