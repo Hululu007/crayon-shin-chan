@@ -392,6 +392,7 @@ pub(super) fn Search(keyword: String) -> Element {
                 running.set(false);
                 return;
             }
+            ui.search_key.set(None);
             ui.results.set(vec![]);
             let catalogue = ui.backend().catalogue.clone();
             let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
@@ -401,10 +402,33 @@ pub(super) fn Search(keyword: String) -> Element {
             let task = catalogue.search(&wd, json!({}), Some(progress));
             tokio::pin!(task);
             loop {
-                tokio::select! {result=&mut task=>{if let Some(result)=ui.report(result){ui.results.set(array(&result["results"]));total.set(number(&result["total"],0.0) as usize);done.set(ui.results.peek().len());}break;},Some((result,n,all))=receive.recv()=>{let mut results=ui.results.write();if let Some(old)=results.iter_mut().find(|v|v["siteKey"]==result["siteKey"]){*old=result;}else{results.push(result);}done.set(n);total.set(all);}}
+                tokio::select! {
+                    result = &mut task => {
+                        if let Some(result) = ui.report(result) {
+                            ui.results.set(array(&result["results"]));
+                            total.set(number(&result["total"], 0.0) as usize);
+                            done.set(ui.results.peek().len());
+                            if result["cancelled"] == false
+                                && catalogue.sources.revision() == revision
+                            {
+                                ui.search_key.set(Some((wd.clone(), revision)));
+                            }
+                        }
+                        break;
+                    }
+                    Some((result, n, all)) = receive.recv() => {
+                        let mut results = ui.results.write();
+                        if let Some(old) = results.iter_mut().find(|v| v["siteKey"] == result["siteKey"]) {
+                            *old = result;
+                        } else {
+                            results.push(result);
+                        }
+                        done.set(n);
+                        total.set(all);
+                    }
+                }
             }
             running.set(false);
-            ui.search_key.set(Some((wd.clone(), revision)));
         }
     });
     let source = if browsing {
@@ -486,6 +510,218 @@ fn BrowseMore(state: BrowseState) -> Element {
         else if next_page.is_some() {button {class:"btn",onclick:move |_|state.load_next(ui,false),if state.error.read().is_empty(){"加载更多 · 第 {state.page} / {state.pages} 页"}else{"重试加载"}}}
         else {span {class:"text-3 fs-13","已经到底了 · 共 {state.page} 页"}}
     }}
+}
+
+#[cfg(test)]
+mod search_cache_tests {
+    use super::*;
+    use crate::ui::test_support;
+    use axum::{Router, extract::Query, routing::get};
+    use std::{
+        collections::HashMap,
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
+    use tokio::sync::Semaphore;
+
+    struct Fixture {
+        address: String,
+        calls: Arc<AtomicUsize>,
+        release: Arc<Semaphore>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    impl Fixture {
+        async fn new() -> Self {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let release = Arc::new(Semaphore::new(0));
+            let app = Router::new().route(
+                "/cms",
+                get({
+                    let calls = calls.clone();
+                    let release = release.clone();
+                    move |Query(query): Query<HashMap<String, String>>| {
+                        let calls = calls.clone();
+                        let release = release.clone();
+                        async move {
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            if query.get("wd").is_some_and(|value| value == "slow")
+                                && !query.contains_key("ready")
+                            {
+                                let _permit = release.acquire().await.unwrap();
+                            }
+                            axum::Json(
+                                json!({"code":1,"list":[{"vod_id":"one","vod_name":"测试影片"}]}),
+                            )
+                        }
+                    }
+                }),
+            );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = format!("http://{}", listener.local_addr().unwrap());
+            let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            Self {
+                address,
+                calls,
+                release,
+                task,
+            }
+        }
+
+        fn build(&self) -> (tempfile::TempDir, VirtualDom, Ui) {
+            self.build_with_ready_source(false)
+        }
+
+        fn build_with_ready_source(
+            &self,
+            include_ready: bool,
+        ) -> (tempfile::TempDir, VirtualDom, Ui) {
+            test_support::build_with_store(harness, |store| {
+                let mut sites = vec![
+                    json!({"key":"cms","name":"搜索测试","type":"cms","api":format!("{}/cms",self.address)}),
+                ];
+                if include_ready {
+                    sites.push(json!({"key":"ready","name":"已完成片源","type":"cms","api":format!("{}/cms?ready=1",self.address)}));
+                }
+                store.write("sources", &json!([{"id":"s","enabled":true,"url":format!("{}/config",self.address),"raw":{"sites":sites}}])).unwrap();
+            })
+        }
+    }
+
+    fn harness() -> Element {
+        let ui = test_support::provide_ui();
+        let page = ui.page.read().clone();
+        match page {
+            Page::Search(keyword) => rsx! { Search { key: "search-{keyword}", keyword } },
+            _ => rsx! { div { "未搜索" } },
+        }
+    }
+
+    async fn settle(dom: &mut VirtualDom, ready: impl Fn(&VirtualDom) -> bool) {
+        for _ in 0..300 {
+            dom.render_immediate_to_vec();
+            if ready(dom) {
+                return;
+            }
+            let _ = tokio::time::timeout(Duration::from_millis(10), dom.wait_for_work()).await;
+        }
+        panic!("搜索状态未就绪：{}", test_support::rendered(dom).text);
+    }
+
+    fn searching(dom: &VirtualDom) -> bool {
+        test_support::rendered(dom).text.contains("停止搜索")
+    }
+
+    fn reopen(dom: &mut VirtualDom, mut ui: Ui, keyword: &str) {
+        dom.in_runtime(|| ui.page.set(Page::Home));
+        dom.render_immediate_to_vec();
+        dom.in_runtime(|| ui.page.set(Page::Search(keyword.into())));
+    }
+
+    #[tokio::test]
+    async fn stopped_search_retries_same_keyword_and_only_complete_results_are_reused() {
+        let fixture = Fixture::new().await;
+        let (_folder, mut dom, ui) = fixture.build();
+        reopen(&mut dom, ui, "slow");
+        settle(&mut dom, |_| fixture.calls.load(Ordering::SeqCst) == 1).await;
+        ui.backend().catalogue.cancel_search();
+        settle(&mut dom, |dom| !searching(dom)).await;
+        assert!(ui.search_key.peek().is_none(), "取消后不得缓存未完成搜索");
+
+        reopen(&mut dom, ui, "slow");
+        settle(&mut dom, |_| fixture.calls.load(Ordering::SeqCst) == 2).await;
+        fixture.release.add_permits(2);
+        settle(&mut dom, |dom| !searching(dom)).await;
+        let revision = ui.backend().sources.revision();
+        assert_eq!(*ui.search_key.peek(), Some(("slow".into(), revision)));
+        assert_eq!(array(&ui.results.peek()[0]["list"]).len(), 1);
+
+        reopen(&mut dom, ui, "slow");
+        settle(&mut dom, |dom| !searching(dom)).await;
+        assert_eq!(fixture.calls.load(Ordering::SeqCst), 2, "完成结果仍可复用");
+    }
+
+    #[tokio::test]
+    async fn failed_search_clears_previous_cache_and_can_retry_after_repair() {
+        let (_folder, mut dom, mut ui) = test_support::build_with_store(harness, |store| {
+            std::fs::write(store.root.join("health.json"), b"{").unwrap();
+        });
+        let revision = ui.backend().sources.revision();
+        dom.in_runtime(|| ui.search_key.set(Some(("previous".into(), revision))));
+        reopen(&mut dom, ui, "retry");
+        settle(&mut dom, |dom| {
+            !searching(dom) && !ui.toasts.peek().is_empty()
+        })
+        .await;
+        assert!(ui.search_key.peek().is_none(), "错误不得留下新旧缓存标识");
+
+        std::fs::write(ui.backend().store.root.join("health.json"), b"{}").unwrap();
+        reopen(&mut dom, ui, "retry");
+        settle(&mut dom, |dom| !searching(dom)).await;
+        assert_eq!(*ui.search_key.peek(), Some(("retry".into(), revision)));
+    }
+
+    #[tokio::test]
+    async fn search_finished_after_source_change_is_not_cached() {
+        let fixture = Fixture::new().await;
+        let (_folder, mut dom, ui) = fixture.build();
+        reopen(&mut dom, ui, "slow");
+        settle(&mut dom, |_| fixture.calls.load(Ordering::SeqCst) == 1).await;
+        ui.backend().sources.invalidate();
+        fixture.release.add_permits(1);
+        settle(&mut dom, |dom| !searching(dom)).await;
+        assert!(ui.search_key.peek().is_none(), "源变更后的旧结果不得缓存");
+    }
+
+    #[tokio::test]
+    async fn stopped_search_keeps_finished_source_results_without_caching_them() {
+        let fixture = Fixture::new().await;
+        let (_folder, mut dom, ui) = fixture.build_with_ready_source(true);
+        reopen(&mut dom, ui, "slow");
+        settle(&mut dom, |_| {
+            fixture.calls.load(Ordering::SeqCst) == 2 && ui.results.peek().len() == 1
+        })
+        .await;
+        let partial = ui.results.peek().clone();
+        ui.backend().catalogue.cancel_search();
+        settle(&mut dom, |dom| !searching(dom)).await;
+        assert_eq!(*ui.results.peek(), partial, "取消仍保留已经显示的片源");
+        assert!(ui.search_key.peek().is_none(), "部分结果不得作为完整缓存");
+    }
+
+    #[tokio::test]
+    async fn failed_search_keeps_progress_results_without_caching_them() {
+        let fixture = Fixture::new().await;
+        let (_folder, mut dom, ui) = fixture.build_with_ready_source(true);
+        reopen(&mut dom, ui, "slow");
+        settle(&mut dom, |_| {
+            fixture.calls.load(Ordering::SeqCst) == 2 && ui.results.peek().len() == 1
+        })
+        .await;
+        let partial = ui.results.peek()[0].clone();
+        let health_path = ui.backend().store.root.join("health.json");
+        if health_path.is_file() {
+            std::fs::remove_file(&health_path).unwrap();
+        }
+        std::fs::create_dir(&health_path).unwrap();
+        fixture.release.add_permits(1);
+        settle(&mut dom, |dom| {
+            !searching(dom) && !ui.toasts.peek().is_empty()
+        })
+        .await;
+        std::fs::remove_dir(&health_path).unwrap();
+        assert!(
+            ui.results.peek().contains(&partial),
+            "顶层失败仍保留已经显示的片源"
+        );
+        assert!(ui.search_key.peek().is_none(), "失败后的部分结果不得缓存");
+    }
 }
 
 #[cfg(test)]

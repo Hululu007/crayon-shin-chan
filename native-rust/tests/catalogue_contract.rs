@@ -719,13 +719,27 @@ async fn canceled_search_does_not_record_a_site_failure() {
         tokio::task::yield_now().await;
     }
     f.catalogue.cancel_search();
-    tokio::time::timeout(Duration::from_secs(1), task)
+    let result = tokio::time::timeout(Duration::from_secs(1), task)
         .await
         .unwrap()
         .unwrap()
         .unwrap();
+    assert_eq!(result["cancelled"], true, "{result}");
+    assert!(array(&result["results"]).is_empty());
     assert_eq!(
         f.catalogue.sources.store.read("health", json!({})).unwrap(),
         json!({})
     );
+}
+
+#[tokio::test]
+async fn complete_search_reports_that_all_sites_finished() {
+    let f = Fixture::new().await;
+    let result = f.catalogue.search("测试", json!({}), None).await.unwrap();
+    assert_eq!(result["cancelled"], false, "{result}");
+    assert_eq!(
+        array(&result["results"]).len(),
+        result["total"].as_u64().unwrap() as usize
+    );
+    assert_eq!(result["results"][0]["ok"], true);
 }

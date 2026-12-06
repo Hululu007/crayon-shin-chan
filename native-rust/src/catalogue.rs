@@ -244,7 +244,7 @@ impl Catalogue {
         let cancel = CancellationToken::new();
         *self.search_cancel.lock().expect("cancel lock") = cancel.clone();
         if keyword.is_empty() {
-            return Ok(json!({"wd":keyword,"ms":0,"total":0,"results":[]}));
+            return Ok(json!({"wd":keyword,"ms":0,"total":0,"results":[],"cancelled":false}));
         }
         let selected = array(&options["sites"]);
         let mut sites: Vec<_> = self
@@ -303,7 +303,7 @@ impl Catalogue {
         }
         batch.flush()?;
         Ok(
-            json!({"wd":keyword,"ms":started.elapsed().as_millis() as u64,"total":total,"results":results}),
+            json!({"wd":keyword,"ms":started.elapsed().as_millis() as u64,"total":total,"results":results,"cancelled":cancel.is_cancelled()}),
         )
     }
 

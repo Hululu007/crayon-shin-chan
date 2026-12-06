@@ -549,10 +549,105 @@ fn EpisodePlayer(detail: Value, line_index: usize, ep_index: usize) -> Element {
             div{class:"field-hint mono",title:browser,aria_label:"当前播放地址","{shown_address}"}
             AiSummary{input}
         }aside{class:"player-side",div{class:"player-side-head",Poster{src:s(&detail,"vod_pic"),name:s(&detail,"vod_name"),class:"poster-side"}div{div{class:"player-side-title",{s(&detail,"vod_name")}}div{class:"text-3 fs-12",{s(&line,"name")}}div{class:"text-3 fs-12","第 {ep_index+1} / {episodes.len()} 集"}}}
-            div{class:"player-sources",div{class:"player-side-label","片源"}div{class:"source-chips",for source in alternatives{SourceItem{source,current_key:s(&detail,"siteKey"),current_id:s(&detail,"vod_id"),playing:true,episode_name:s(&episode,"name"),episode_index:ep_index}}}button{class:"btn btn-sm",onclick:move|_|{let name=s(&detail,"vod_name");spawn(async move{let svc=ui.backend();if let Some(result)=ui.report(svc.catalogue.search(&name,json!({}),None).await){ui.results.set(array(&result["results"]));}});},Icon{name:"search",size:13}"找其它片源"}}
+            div{class:"player-sources",div{class:"player-side-label","片源"}div{class:"source-chips",for source in alternatives{SourceItem{source,current_key:s(&detail,"siteKey"),current_id:s(&detail,"vod_id"),playing:true,episode_name:s(&episode,"name"),episode_index:ep_index}}}button{class:"btn btn-sm",onclick:move|_|{let name=s(&detail,"vod_name");spawn(async move{let svc=ui.backend();if let Some(result)=ui.report(svc.catalogue.search(&name,json!({}),None).await){ui.search_key.set(None);ui.results.set(array(&result["results"]));}});},Icon{name:"search",size:13}"找其它片源"}}
             div{class:"chips",for (index,item) in array(&detail["lines"]).iter().enumerate(){EpisodeButton{episode:item.clone(),page:Page::Player(s(&detail,"siteKey"),s(&detail,"vod_id"),index,ep_index.min(array(&item["episodes"]).len().saturating_sub(1))),active:index==line_index}}}div{class:"player-episodes",for (index,episode) in episodes.iter().cloned().enumerate(){EpisodeButton{episode,page:Page::Player(s(&detail,"siteKey"),s(&detail,"vod_id"),line_index,index),active:index==ep_index}}}
         }}
     }}
+}
+
+#[cfg(test)]
+mod search_cache_tests {
+    use super::*;
+    use crate::ui::test_support;
+    use dioxus::core::{DynamicNode, ElementId, TemplateAttribute, TemplateNode, VNode};
+    use std::{any::Any, time::Duration};
+
+    fn harness() -> Element {
+        test_support::provide_ui();
+        let detail = json!({"siteKey":"","vod_id":"fixture","vod_name":"其它片源测试","lines":[{"episodes":[]}]});
+        rsx! { EpisodePlayer { detail, line_index:0, ep_index:0 } }
+    }
+
+    fn search_button(dom: &VirtualDom) -> ElementId {
+        fn element(template: &TemplateNode, node: &VNode, dom: &VirtualDom) -> Option<ElementId> {
+            let TemplateNode::Element {
+                tag,
+                attrs,
+                children,
+                ..
+            } = template
+            else {
+                return None;
+            };
+            if *tag == "button"
+                && children.iter().any(
+                    |child| matches!(child, TemplateNode::Text { text } if *text == "找其它片源"),
+                )
+            {
+                return attrs.iter().find_map(|attribute| match attribute {
+                    TemplateAttribute::Dynamic { id } => node.mounted_dynamic_attribute(*id, dom),
+                    _ => None,
+                });
+            }
+            children.iter().find_map(|child| element(child, node, dom))
+        }
+        fn visit(node: &VNode, dom: &VirtualDom) -> Option<ElementId> {
+            node.template
+                .roots
+                .iter()
+                .find_map(|root| element(root, node, dom))
+                .or_else(|| {
+                    node.dynamic_nodes
+                        .iter()
+                        .enumerate()
+                        .find_map(|(index, child)| match child {
+                            DynamicNode::Fragment(nodes) => {
+                                nodes.iter().find_map(|node| visit(node, dom))
+                            }
+                            DynamicNode::Component(component) => component
+                                .mounted_scope(index, node, dom)
+                                .and_then(|scope| visit(scope.root_node(), dom)),
+                            _ => None,
+                        })
+                })
+        }
+        visit(dom.base_scope().root_node(), dom).expect("播放器必须提供找其它片源按钮")
+    }
+
+    #[tokio::test]
+    async fn finding_other_sources_invalidates_the_previous_search_cache() {
+        let (_folder, mut dom, mut ui) = test_support::build_with_store(harness, |store| {
+            store
+                .save_settings(&json!({"danmaku":{"enabled":false}}))
+                .unwrap();
+        });
+        let revision = ui.backend().sources.revision();
+        dom.in_runtime(|| {
+            ui.search_key.set(Some(("旧搜索".into(), revision)));
+            ui.results
+                .set(vec![json!({"siteKey":"previous","list":[]})]);
+        });
+        dom.render_immediate_to_vec();
+        let id = search_button(&dom);
+        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+        let event = Event::new(
+            Rc::new(PlatformEventData::new(Box::<SerializedMouseData>::default())) as Rc<dyn Any>,
+            true,
+        );
+        dom.runtime().handle_event("click", event, id);
+        for _ in 0..100 {
+            dom.render_immediate_to_vec();
+            if ui.results.peek().is_empty() {
+                assert!(
+                    ui.search_key.peek().is_none(),
+                    "替换片源结果后不得复用旧关键词缓存"
+                );
+                return;
+            }
+            let _ = tokio::time::timeout(Duration::from_millis(10), dom.wait_for_work()).await;
+        }
+        panic!("找其它片源未完成：{}", test_support::rendered(&dom).text);
+    }
 }
 
 #[cfg(test)]
