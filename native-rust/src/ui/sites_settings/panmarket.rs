@@ -308,6 +308,7 @@ mod tests {
             let (folder, dom, ui, mutations) = test_support::build_with_services(
                 Root,
                 |store| {
+                    store.allow_loopback_account_origin(&self.base).unwrap();
                     let sources =
                         crate::sources::Sources::new(Arc::new(Store::open(&store.root).unwrap()))
                             .unwrap();
