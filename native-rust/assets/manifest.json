@@ -1,0 +1,257 @@
+{
+  "schemaVersion": 1,
+  "components": [
+    {
+      "name": "crayon-rust",
+      "version": "0.1.13",
+      "license": "MIT",
+      "source": "https://github.com/byqianye/crayon-shin-chan/tree/6fdf540bb97884feee22d23828f3c8a8e100ea9d",
+      "licenseFiles": [
+        "licenses/crayon-rust/LICENSE"
+      ]
+    },
+    {
+      "name": "artplayer",
+      "version": "5.4.0",
+      "license": "MIT",
+      "source": "https://registry.npmjs.org/artplayer/-/artplayer-5.4.0.tgz",
+      "licenseFiles": [
+        "licenses/artplayer/LICENSE"
+      ]
+    },
+    {
+      "name": "hls.js",
+      "version": "1.7.3",
+      "license": "Apache-2.0",
+      "source": "https://registry.npmjs.org/hls.js/-/hls.js-1.7.3.tgz",
+      "licenseFiles": [
+        "licenses/hls.js/LICENSE"
+      ]
+    },
+    {
+      "name": "mpegts.js",
+      "version": "1.8.2",
+      "license": "Apache-2.0",
+      "source": "https://registry.npmjs.org/mpegts.js/-/mpegts.js-1.8.2.tgz",
+      "licenseFiles": [
+        "licenses/mpegts.js/LICENSE",
+        "licenses/mpegts.js/mpegts.js.LICENSE.txt"
+      ]
+    },
+    {
+      "name": "shaka-player",
+      "version": "5.3.6",
+      "license": "Apache-2.0",
+      "source": "https://registry.npmjs.org/shaka-player/-/shaka-player-5.3.6.tgz",
+      "licenseFiles": [
+        "licenses/shaka-player/LICENSE",
+        "licenses/shaka-player/cml-cmcd/LICENSE",
+        "licenses/shaka-player/cml-cmcd/NOTICE",
+        "licenses/shaka-player/language-mapping-list/LICENSE"
+      ]
+    },
+    {
+      "name": "option-validator",
+      "version": "2.0.6",
+      "license": "MIT",
+      "source": "https://registry.npmjs.org/option-validator/-/option-validator-2.0.6.tgz",
+      "licenseFiles": [
+        "licenses/option-validator/LICENSE"
+      ]
+    },
+    {
+      "name": "es6-promise",
+      "version": "4.2.8",
+      "license": "MIT",
+      "source": "https://registry.npmjs.org/es6-promise/-/es6-promise-4.2.8.tgz",
+      "licenseFiles": [
+        "licenses/es6-promise/LICENSE"
+      ]
+    },
+    {
+      "name": "events",
+      "version": "3.3.0",
+      "license": "MIT",
+      "source": "https://registry.npmjs.org/events/-/events-3.3.0.tgz",
+      "licenseFiles": [
+        "licenses/events/LICENSE"
+      ]
+    },
+    {
+      "name": "FidelityFX-FSR",
+      "version": "1",
+      "license": "MIT",
+      "source": "https://github.com/GPUOpen-Effects/FidelityFX-FSR",
+      "licenseFiles": [
+        "licenses/FidelityFX-FSR.txt"
+      ]
+    },
+    {
+      "name": "SharpView",
+      "version": "e5e7b56755d123c076ce1c6eb0605721f0027c48",
+      "license": "MIT",
+      "source": "https://github.com/skateddu/sharpview-fsr-video-upscaler/tree/e5e7b56755d123c076ce1c6eb0605721f0027c48",
+      "licenseFiles": [
+        "licenses/SharpView.txt"
+      ]
+    }
+  ],
+  "files": [
+    {
+      "path": ".gitattributes",
+      "component": "crayon-rust",
+      "bytes": 8,
+      "sha256": "705fd4d6451a31d36b3df7de96f83f30ac976c9b4a6d1e51671d8e2f33e2d0da"
+    },
+    {
+      "path": "icons/icon.ico",
+      "component": "crayon-rust",
+      "bytes": 176643,
+      "sha256": "8c15896c28867ff43f6f2bf6a1856d44f5b2cbf5e94f999127c9ad933c636ae3"
+    },
+    {
+      "path": "icons/icon.png",
+      "component": "crayon-rust",
+      "bytes": 400068,
+      "sha256": "da752f35a2db8474c3f419214e580d600f8a2f47d8154f8acf043344c93d5215"
+    },
+    {
+      "path": "licenses/artplayer/LICENSE",
+      "component": "artplayer",
+      "bytes": 1068,
+      "sha256": "fd4827cb17ddd9ad15d2344b37221ad5e9c21f6cf35598cadaec5aed42115d5a"
+    },
+    {
+      "path": "licenses/crayon-rust/LICENSE",
+      "component": "crayon-rust",
+      "bytes": 1066,
+      "sha256": "efea377c40262f4e4fdf9638056c587d77221cb0849b8ced130420564ab9406a"
+    },
+    {
+      "path": "licenses/es6-promise/LICENSE",
+      "component": "es6-promise",
+      "bytes": 1097,
+      "sha256": "da852e222c72bc04a0a9046aac35f2e5d33775a8ea9f1d8f59b1cfd195ef9bb0"
+    },
+    {
+      "path": "licenses/events/LICENSE",
+      "component": "events",
+      "bytes": 1081,
+      "sha256": "631987b7616a325a5b97566c232418481ddf7dbb5ecadefb991e791876cc2599"
+    },
+    {
+      "path": "licenses/FidelityFX-FSR.txt",
+      "component": "FidelityFX-FSR",
+      "bytes": 1094,
+      "sha256": "db089274ce766da70f5b7d791029c3486f9f9e27c8c79c652689603d3192e802"
+    },
+    {
+      "path": "licenses/hls.js/LICENSE",
+      "component": "hls.js",
+      "bytes": 1338,
+      "sha256": "ca8773cf798c7ed997d4dd7c8e23c348699f8d5b7462636694cc14de6cda12db"
+    },
+    {
+      "path": "licenses/mpegts.js/LICENSE",
+      "component": "mpegts.js",
+      "bytes": 11357,
+      "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+    },
+    {
+      "path": "licenses/mpegts.js/mpegts.js.LICENSE.txt",
+      "component": "mpegts.js",
+      "bytes": 365,
+      "sha256": "dc4d5273f129801a2575dcb2649d5ad2ca06be1334c9be2a8f7929118e0e8668"
+    },
+    {
+      "path": "licenses/option-validator/LICENSE",
+      "component": "option-validator",
+      "bytes": 1068,
+      "sha256": "e10af0b158a3cd8d923fd524b234cc2ee7219f08746ec3851e71e59d5061f2c2"
+    },
+    {
+      "path": "licenses/shaka-player/cml-cmcd/LICENSE",
+      "component": "shaka-player",
+      "bytes": 11366,
+      "sha256": "95cdf13a152329c8a60cf739d442f578a172727f0584bff42406126719312f62"
+    },
+    {
+      "path": "licenses/shaka-player/cml-cmcd/NOTICE",
+      "component": "shaka-player",
+      "bytes": 34992,
+      "sha256": "ae55a4168482117b80b555f07b0b56a65d579a1910b7d38e1a4b0c81292976e5"
+    },
+    {
+      "path": "licenses/shaka-player/language-mapping-list/LICENSE",
+      "component": "shaka-player",
+      "bytes": 1080,
+      "sha256": "7113f6cf87ba13ed1700a35f033b9d448eb98ae7f80884b0f785b3a9cd640c23"
+    },
+    {
+      "path": "licenses/shaka-player/LICENSE",
+      "component": "shaka-player",
+      "bytes": 14924,
+      "sha256": "20ce2eba547fd0a8c4023511c003eabe510982a335cccd4e270f1f55ffbd2250"
+    },
+    {
+      "path": "licenses/SharpView.txt",
+      "component": "SharpView",
+      "bytes": 1071,
+      "sha256": "753fdf8b13ad2595bf4f622951949317860b9d8f03a43860a071ceb114434f15"
+    },
+    {
+      "path": "presets/public-sources.json",
+      "component": "crayon-rust",
+      "bytes": 1841,
+      "sha256": "a08b749e44d452d11f5e4d37838bc28193a3514de88e4f65689c3c7557df0f7f"
+    },
+    {
+      "path": "presets/website-sources.json",
+      "component": "crayon-rust",
+      "bytes": 615,
+      "sha256": "4c075a47c87fc448d35ca2c40c0cfd5fd1fa1cf2aad0e237f9aa76e174e50160"
+    },
+    {
+      "path": "styles/global.css",
+      "component": "crayon-rust",
+      "bytes": 14988,
+      "sha256": "c890c7ff692b4bf3eeec7bb46076ca8bef51921049d4385770003a6f5eedfddb"
+    },
+    {
+      "path": "styles/pages.css",
+      "component": "crayon-rust",
+      "bytes": 32062,
+      "sha256": "78f67821ed35af53b520d088469bc5bda2b4477253ebf567b13e1dc76d770888"
+    },
+    {
+      "path": "styles/tokens.css",
+      "component": "crayon-rust",
+      "bytes": 2102,
+      "sha256": "98035c5567e15a0f8eb75688d3601519b990d1fe116375aa43335529e79b1f0b"
+    },
+    {
+      "path": "vendor/artplayer/artplayer.js",
+      "component": "artplayer",
+      "bytes": 134037,
+      "sha256": "f1db1fa3406aa6d41baa7c554749429a8e79f99d56a794bde23345eb9c07573f"
+    },
+    {
+      "path": "vendor/hls.js/hls.min.js",
+      "component": "hls.js",
+      "bytes": 619692,
+      "sha256": "a12e7ee1cd64a69dcdb314157e45dafcba705bfb0b1440b7935cb265d374423e"
+    },
+    {
+      "path": "vendor/mpegts.js/mpegts.js",
+      "component": "mpegts.js",
+      "bytes": 275488,
+      "sha256": "bda31748736a69cb610c2edf4623e633f1f4f47b5bda83668c8d287e51b0c3a8"
+    },
+    {
+      "path": "vendor/shaka-player/shaka-player.compiled.js",
+      "component": "shaka-player",
+      "bytes": 893713,
+      "sha256": "9e8560c7265b520ab9d08e6bc2f946f7c22bebc3c6b77ec860541c670093cc0b"
+    }
+  ]
+}

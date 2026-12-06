@@ -1,5 +1,22 @@
-use crayon_core::storage::Store;
+use crayon_core::storage::{Store, ed2k_servers};
 use serde_json::json;
+
+#[test]
+fn builtin_playback_has_no_external_defaults_and_preserves_legacy_settings_as_data() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path()).unwrap();
+    assert!(store.settings().unwrap().get("externalPlayer").is_none());
+    let legacy = json!({"command":"old-player.exe","args":["{url}"],"future":true});
+    store
+        .save_settings(&json!({"externalPlayer":legacy}))
+        .unwrap();
+    store
+        .save_settings(&json!({"density":"comfortable"}))
+        .unwrap();
+    let reopened = Store::open(temp.path()).unwrap();
+    assert_eq!(reopened.settings().unwrap()["externalPlayer"], legacy);
+    assert_eq!(reopened.settings().unwrap()["density"], "comfortable");
+}
 
 #[test]
 fn existing_json_unknown_fields_and_unicode_are_preserved() {
@@ -127,4 +144,124 @@ fn store_names_cannot_escape_data_directory() {
     let store = Store::open(temp.path()).unwrap();
     assert!(store.read("../settings", json!({})).is_err());
     assert!(store.write("../settings", &json!({})).is_err());
+}
+
+#[test]
+fn ed2k_servers_accept_only_up_to_four_unique_ipv4_endpoints() {
+    assert!(ed2k_servers(&json!([])).unwrap().is_empty());
+    let value = json!([
+        "127.0.0.1:1",
+        "1.2.3.4:4661",
+        "192.168.1.2:65535",
+        "10.0.0.1:4242"
+    ]);
+    let parsed = ed2k_servers(&value).unwrap();
+    assert_eq!(parsed.len(), 4);
+    assert_eq!(parsed[0].to_string(), "127.0.0.1:1");
+    assert_eq!(parsed[2].port(), 65535);
+    for value in [
+        json!(null),
+        json!({}),
+        json!("127.0.0.1:4661"),
+        json!([42]),
+        json!([""]),
+        json!(["localhost:4661"]),
+        json!(["[::1]:4661"]),
+        json!(["127.0.0.1:0"]),
+        json!(["127.0.0.1:65536"]),
+        json!(["0.0.0.0:4661"]),
+        json!(["224.0.0.1:4661"]),
+        json!(["239.255.255.255:4661"]),
+        json!(["255.255.255.255:4661"]),
+        json!([" 127.0.0.1:4661"]),
+        json!(["127.0.0.1:4661 "]),
+        json!(["127.0.0.1:\t4661"]),
+        json!(["127.0.0.1:4661\n"]),
+        json!(["127.0.0.1:4661", "127.0.0.1:4661"]),
+        json!([
+            "127.0.0.1:1",
+            "127.0.0.1:2",
+            "127.0.0.1:3",
+            "127.0.0.1:4",
+            "127.0.0.1:5"
+        ]),
+    ] {
+        assert!(
+            ed2k_servers(&value).is_err(),
+            "accepted invalid eD2k servers: {value}"
+        );
+    }
+}
+
+#[test]
+fn ed2k_settings_default_to_empty_and_survive_save_reopen_and_clear() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path()).unwrap();
+    assert_eq!(store.settings().unwrap()["ed2kServers"], json!([]));
+    let servers = json!(["127.0.0.1:4661", "10.0.0.1:4242"]);
+    store
+        .save_settings(&json!({"ed2kServers": servers, "density": "comfortable"}))
+        .unwrap();
+    let reopened = Store::open(temp.path()).unwrap();
+    assert_eq!(reopened.settings().unwrap()["ed2kServers"], servers);
+    assert_eq!(reopened.settings().unwrap()["density"], "comfortable");
+    assert_eq!(
+        ed2k_servers(&reopened.settings().unwrap()["ed2kServers"])
+            .unwrap()
+            .len(),
+        2
+    );
+    reopened.save_settings(&json!({"ed2kServers": []})).unwrap();
+    assert_eq!(
+        Store::open(temp.path()).unwrap().settings().unwrap()["ed2kServers"],
+        json!([])
+    );
+}
+
+#[test]
+fn rejected_ed2k_patch_preserves_the_entire_file_and_cached_settings() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path()).unwrap();
+    store
+        .save_settings(&json!({"ed2kServers": ["127.0.0.1:4661"], "accent": "#123456"}))
+        .unwrap();
+    let before_settings = store.settings().unwrap();
+    let path = temp.path().join("settings.json");
+    let before_bytes = std::fs::read(&path).unwrap();
+    for servers in [
+        json!(null),
+        json!(["not-a-server"]),
+        json!(["0.0.0.0:4661"]),
+        json!(["127.0.0.1:4661", "127.0.0.1:4661"]),
+    ] {
+        assert!(
+            store
+                .save_settings(&json!({"ed2kServers": servers, "accent": "#ffffff"}))
+                .is_err()
+        );
+        assert_eq!(store.settings().unwrap(), before_settings);
+        assert_eq!(std::fs::read(&path).unwrap(), before_bytes);
+        assert_eq!(
+            Store::open(temp.path()).unwrap().settings().unwrap(),
+            before_settings
+        );
+    }
+}
+
+#[test]
+fn existing_invalid_ed2k_settings_remain_visible_instead_of_being_filtered() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path()).unwrap();
+    let invalid = json!(["bad-node", "127.0.0.1:4661"]);
+    store
+        .write("settings", &json!({"ed2kServers": invalid}))
+        .unwrap();
+    assert_eq!(store.settings().unwrap()["ed2kServers"], invalid);
+    assert!(ed2k_servers(&store.settings().unwrap()["ed2kServers"]).is_err());
+    store
+        .save_settings(&json!({"density": "comfortable"}))
+        .unwrap();
+    let reopened = Store::open(temp.path()).unwrap();
+    assert_eq!(reopened.settings().unwrap()["ed2kServers"], invalid);
+    assert!(ed2k_servers(&reopened.settings().unwrap()["ed2kServers"]).is_err());
 }

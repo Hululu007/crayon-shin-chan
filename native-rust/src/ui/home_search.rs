@@ -72,7 +72,7 @@ pub(super) fn Home() -> Element {
                 }
             }
             div {class:"stat-grid",
-                for (label,value,sub) in [("配置源",sources.len().to_string(),format!("个 / 启用 {}",sources.iter().filter(|v|v["enabled"]==true).count())),("影视源总数",sites.len().to_string(),"个".into()),("可用影视源",usable.to_string(),format!("其中可搜索 {searchable}")),("平均响应",avg,"ms".into())] {
+                for (label,value,sub) in [("配置源",sources.len().to_string(),format!("个 / 启用 {}",sources.iter().filter(|v|v["enabled"]==true).count())),("影视源总数",sites.len().to_string(),"个".into()),("已启用影视源",usable.to_string(),format!("其中允许搜索 {searchable} · 不代表播放通过")),("平均响应",avg,"ms".into())] {
                     div {class:"stat",div {class:"stat-label","{label}"}div {class:"stat-value","{value}" small {"{sub}"}}}
                 }
             }
@@ -112,9 +112,9 @@ fn visible_home_sections(sections: Vec<Value>) -> Vec<Value> {
 
 #[component]
 fn Milestones() -> Element {
-    rsx! {div {class:"section",div {class:"section-head",div {class:"section-title","开发里程碑"}div {class:"section-more","详见项目根目录「功能框架.txt」"}}
-        div {class:"milestones",for (code,title,desc) in [("M1","项目骨架 + 纯白 UI + 配置源管理","设计变量体系、配置源增删同步、影视源列表与连通性测试。"),("M2","聚合搜索 + 详情选集 + 播放器","多站点并发搜索与同名合并、线路与剧集解析、ArtPlayer + hls.js 播放、自动挑可播放线路、一键转外部播放器。"),("M3","直播 + 收藏 / 历史","m3u 与 txt 分组直播源解析、频道分组与多线路、收藏夹、观看历史与首页继续观看。"),("M4","解析接口 + 首页内容位 + 外部播放器","自动提取播放地址、解析接口排行、首页内容位、检测本机播放器。"),("M5","打包发布","安装包与免安装版本。") ] {
-            div {class:"milestone done",div {class:"milestone-head",span {class:"milestone-code","{code}"}span {class:"tag tag-success","已完成"}}div {class:"milestone-title","{title}"}div {class:"milestone-desc","{desc}"}}
+    rsx! {div {class:"section",div {class:"section-head",div {class:"section-title","Rust 重构进度"}div {class:"section-more","源协议与真实播放仍在逐项迁移、验收"}}
+        div {class:"milestones",for (code,title,desc) in [("M1","Rust 核心 + Dioxus UI + 配置源管理","配置源增删同步、影视源列表与连通性测试。"),("M2","聚合搜索 + 详情选集 + 内置播放器","多站点并发搜索与同名合并、线路与剧集解析、ArtPlayer 媒体播放与 Rust 会话管理。"),("M3","直播 + 收藏 / 历史","m3u 与 txt 分组直播源解析、频道分组与多线路、收藏夹、观看历史与首页继续观看。"),("M4","本地协议 + 弹幕 + 播放进度","Rust 本地解析、首页内容位、弹幕时间轴、观看进度与续播。各源协议需分别验证。"),("M5","构建与验收","使用独立数据目录验证原生桌面与播放链路。") ] {
+            div {class:"milestone",div {class:"milestone-head",span {class:"milestone-code","{code}"}span {class:"tag tag-outline",if code=="M5"{"验收中"}else{"已接入 · 持续验收"}}}div {class:"milestone-title","{title}"}div {class:"milestone-desc","{desc}"}}
         }}
     }}
 }
@@ -150,6 +150,7 @@ pub(super) struct BrowseState {
     cancel: Signal<CancellationToken>,
     order: Signal<HashMap<String, usize>>,
     revision: Signal<u64>,
+    measuring: Signal<bool>,
 }
 pub(super) fn use_browse() -> BrowseState {
     BrowseState {
@@ -164,9 +165,74 @@ pub(super) fn use_browse() -> BrowseState {
         cancel: use_signal(CancellationToken::new),
         order: use_signal(HashMap::new),
         revision: use_signal(|| 0),
+        measuring: use_signal(|| false),
     }
 }
 impl BrowseState {
+    fn suspend(mut self) {
+        self.cancel.peek().cancel();
+        self.generation += 1;
+        self.busy.set(false);
+    }
+
+    fn gate(self) -> interaction::BrowseLoadGate {
+        interaction::BrowseLoadGate {
+            selected: !self.bucket.peek().is_empty(),
+            busy: *self.busy.peek(),
+            page: *self.page.peek(),
+            pages: *self.pages.peek(),
+            failed: !self.error.peek().is_empty(),
+        }
+    }
+
+    fn load_next(self, ui: Ui, automatic: bool) {
+        if let Some(page) = self.gate().next_page(automatic) {
+            self.load(
+                ui,
+                self.bucket.peek().clone(),
+                self.sub.peek().clone(),
+                page,
+            );
+        }
+    }
+
+    pub(super) fn on_scroll(mut self, ui: Ui) {
+        if !matches!(*ui.page.peek(), Page::Browse)
+            || *self.measuring.peek()
+            || self.gate().next_page(true).is_none()
+        {
+            return;
+        }
+        let Some(content) = ui.content_mount.peek().clone() else {
+            return;
+        };
+        let request = interaction::RequestStamp {
+            generation: *self.generation.peek(),
+            revision: ui.backend().sources.revision(),
+        };
+        self.measuring.set(true);
+        spawn(async move {
+            let measurements = async {
+                let size = content.get_scroll_size().await?;
+                let offset = content.get_scroll_offset().await?;
+                let viewport = content.get_client_rect().await?;
+                Ok::<_, dioxus::html::MountedError>((size, offset, viewport))
+            }
+            .await;
+            self.measuring.set(false);
+            if !matches!(*ui.page.peek(), Page::Browse)
+                || !request.is_current(*self.generation.peek(), ui.backend().sources.revision())
+            {
+                return;
+            }
+            if let Ok((size, offset, viewport)) = measurements
+                && interaction::near_bottom(size.height, offset.y, viewport.size.height)
+            {
+                self.load_next(ui, true);
+            }
+        });
+    }
+
     fn load(mut self, ui: Ui, bucket: String, sub: String, page: usize) {
         if page > 1 && *self.busy.peek() {
             return;
@@ -191,7 +257,10 @@ impl BrowseState {
         } else {
             self.results.peek().clone()
         };
-        let revision = ui.backend().sources.revision();
+        let request = interaction::RequestStamp {
+            generation,
+            revision: ui.backend().sources.revision(),
+        };
         spawn(async move {
             let backend = ui.backend();
             let (send, mut receive) = tokio::sync::watch::channel(Value::Null);
@@ -206,9 +275,9 @@ impl BrowseState {
                 tokio::select! {
                     _ = cancel.cancelled() => return,
                     result = &mut task => {
-                        if *self.generation.peek() != generation || backend.sources.revision() != revision { return; }
+                        if !request.is_current(*self.generation.peek(), backend.sources.revision()) { return; }
                         match result {
-                            Ok(result) => self.apply_page(ui, &base, &result, page),
+                            Ok(result) => self.apply_page(ui, &base, &result, page, true),
                             Err(error) => {
                                 self.error.set(format!("{error:#}"));
                                 ui.notify(format!("加载分类失败：{error:#}"), "danger");
@@ -218,16 +287,23 @@ impl BrowseState {
                         return;
                     }
                     Ok(()) = receive.changed() => {
-                        if *self.generation.peek() != generation || backend.sources.revision() != revision { return; }
+                        if !request.is_current(*self.generation.peek(), backend.sources.revision()) { return; }
                         let result = receive.borrow_and_update().clone();
-                        self.apply_page(ui, &base, &result, page);
+                        self.apply_page(ui, &base, &result, page, false);
                     }
                 }
             }
         });
     }
 
-    fn apply_page(mut self, mut ui: Ui, base: &[Value], result: &Value, page: usize) {
+    fn apply_page(
+        mut self,
+        mut ui: Ui,
+        base: &[Value],
+        result: &Value,
+        page: usize,
+        complete: bool,
+    ) {
         let results = crate::category::merge_browse_pages(base, &array(&result["results"]));
         let merged = dedupe::merge_results(
             &results,
@@ -240,7 +316,9 @@ impl BrowseState {
             let next = order.len();
             order.entry(dedupe::key(&vod)).or_insert(next);
         }
-        self.page.set(page);
+        if complete {
+            self.page.set(page);
+        }
         self.pages
             .set(number(&result["pageCount"], page as f64) as usize);
         ui.browse_results.set(results.clone());
@@ -259,11 +337,7 @@ pub(super) fn Search(keyword: String) -> Element {
     let mut filter = use_signal(String::new);
     let mut browse = ui.browse;
     let mut category_loading = use_signal(|| browsing);
-    use_drop(move || {
-        browse.cancel.peek().cancel();
-        browse.generation += 1;
-        browse.busy.set(false);
-    });
+    use_drop(move || browse.suspend());
     use_resource(move || {
         let revision = *ui.revision.read();
         async move {
@@ -352,10 +426,11 @@ pub(super) fn Search(keyword: String) -> Element {
     } else {
         *running.read()
     };
-    let usable =
-        ui.sites.read().iter().any(|v| {
-            v["enabled"] == true && v["searchable"] == true && s(v, "unsupported").is_empty()
-        });
+    let usable = ui.sites.read().iter().any(|v| {
+        v["enabled"] == true
+            && (browsing || v["searchable"] == true)
+            && s(v, "unsupported").is_empty()
+    });
     let category_list = ui.categories.read().clone();
     let selected_bucket = browse.bucket.read().clone();
     let selected_sub = browse.sub.read().clone();
@@ -404,48 +479,58 @@ pub(super) fn Search(keyword: String) -> Element {
 #[component]
 fn BrowseMore(state: BrowseState) -> Element {
     let ui = use_context::<Ui>();
-    let listener = use_hook(|| uuid::Uuid::new_v4().to_string());
-    let cleanup = listener.clone();
-    use_drop(move || {
-        let _ = document::eval(&format!(
-            "window.__crayonScrollCleanup?.get({0})?.();window.__crayonScrollCleanup?.delete({0});",
-            json!(cleanup)
-        ));
-    });
-    use_future(move || {
-        let listener = listener.clone();
-        async move {
-            let mut events = document::eval(&format!(
-                "const root=document.querySelector('.app-content');const onscroll=()=>{{if(root&&root.scrollHeight-root.scrollTop-root.clientHeight<700)dioxus.send(true);}};root?.addEventListener('scroll',onscroll);window.__crayonScrollCleanup??=new Map();window.__crayonScrollCleanup.set({},()=>root?.removeEventListener('scroll',onscroll));await new Promise(()=>{{}});",
-                json!(listener)
-            ));
-            while events.recv::<bool>().await.is_ok() {
-                if !*state.busy.peek()
-                    && state.error.peek().is_empty()
-                    && *state.page.peek() < *state.pages.peek()
-                {
-                    state.load(
-                        ui,
-                        state.bucket.peek().clone(),
-                        state.sub.peek().clone(),
-                        *state.page.peek() + 1,
-                    );
-                }
-            }
-        }
-    });
+    let next_page = state.gate().next_page(false);
     rsx! {div {class:"load-more",
         if !state.error.read().is_empty() {span {class:"text-3 fs-13","下一页加载失败：{state.error}"}}
         if *state.busy.read() {Loading {text:"正在加载分类内容…"}}
-        else if *state.page.read()<*state.pages.read() {button {class:"btn",onclick:move |_|state.load(ui,state.bucket.peek().clone(),state.sub.peek().clone(),*state.page.peek()+1),"加载更多 · 第 {state.page} / {state.pages} 页"}}
+        else if next_page.is_some() {button {class:"btn",onclick:move |_|state.load_next(ui,false),if state.error.read().is_empty(){"加载更多 · 第 {state.page} / {state.pages} 页"}else{"重试加载"}}}
         else {span {class:"text-3 fs-13","已经到底了 · 共 {state.page} 页"}}
     }}
 }
 
 #[cfg(test)]
 mod home_loading_tests {
-    use super::visible_home_sections;
+    use super::{Search, use_browse, visible_home_sections};
+    use crate::ui::test_support;
+    use dioxus::prelude::*;
     use serde_json::json;
+
+    fn browse_only_ui() {
+        let mut ui = test_support::provide_ui();
+        use_hook(move || {
+            ui.sites.set(vec![
+                json!({"key":"browse-only","enabled":true,"searchable":false}),
+            ]);
+            ui.categories.set(vec![
+                json!({"name":"电影","subs":[{"name":"电影","sites":[{"siteKey":"browse-only"}]}]}),
+            ]);
+        });
+    }
+
+    #[tokio::test]
+    async fn browsing_keeps_enabled_sources_that_disable_aggregate_search() {
+        fn harness() -> Element {
+            browse_only_ui();
+            rsx! { Search { keyword: String::new() } }
+        }
+        let (_folder, dom, _) = test_support::build(harness);
+        let view = test_support::rendered(&dom);
+        assert!(view.text.contains("分类浏览"));
+        assert!(view.text.contains("电影"));
+        assert!(!view.text.contains("没有可用的影视源"), "{}", view.text);
+    }
+
+    #[tokio::test]
+    async fn aggregate_search_still_excludes_browse_only_sources() {
+        fn harness() -> Element {
+            browse_only_ui();
+            rsx! { Search { keyword: "测试" } }
+        }
+        let (_folder, dom, _) = test_support::build(harness);
+        let view = test_support::rendered(&dom);
+        assert!(view.text.contains("聚合搜索"));
+        assert!(view.text.contains("没有可用的影视源"));
+    }
 
     #[test]
     fn home_does_not_render_source_names_until_their_result_arrives() {
@@ -471,5 +556,32 @@ mod home_loading_tests {
             visible_home_sections(vec![pending, ready.clone(), empty.clone()]),
             vec![ready, empty]
         );
+    }
+
+    #[test]
+    fn leaving_browse_cancels_work_but_preserves_the_restorable_selection_and_results() {
+        fn harness() -> Element {
+            let mut state = use_browse();
+            use_hook(move || {
+                let item = json!({"siteKey":"one","list":[{"vod_id":"movie-1"}]});
+                state.bucket.set("电影".into());
+                state.sub.set("动作".into());
+                state.results.set(vec![item.clone()]);
+                state.page.set(3);
+                state.pages.set(7);
+                state.busy.set(true);
+                let cancelled = state.cancel.peek().clone();
+                state.suspend();
+                assert!(cancelled.is_cancelled());
+                assert_eq!(*state.generation.peek(), 1);
+                assert!(!*state.busy.peek());
+                assert_eq!(state.bucket.peek().as_str(), "电影");
+                assert_eq!(state.sub.peek().as_str(), "动作");
+                assert_eq!(*state.results.peek(), vec![item]);
+                assert_eq!(state.gate().next_page(true), Some(4));
+            });
+            rsx! {}
+        }
+        VirtualDom::new(harness).rebuild_in_place();
     }
 }

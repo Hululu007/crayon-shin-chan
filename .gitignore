@@ -7,6 +7,7 @@ spider-reports/
 *.log
 .DS_Store
 .vite/
+native-rust/target/
 
 # 便携数据目录（配置源、站点覆盖、设置、浏览器缓存）
 data/

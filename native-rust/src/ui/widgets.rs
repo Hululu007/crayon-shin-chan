@@ -83,21 +83,38 @@ pub(super) fn play_history(item: &Value) -> Page {
     )
 }
 pub(super) async fn confirm(message: &str) -> bool {
-    document::eval(&format!("return window.confirm({});", json!(message)))
-        .join::<bool>()
-        .await
-        .unwrap_or(false)
+    let window = dioxus::desktop::window();
+    let result = rfd::AsyncMessageDialog::new()
+        .set_parent(window.window.as_ref())
+        .set_title("蜡笔小新")
+        .set_description(message)
+        .set_level(rfd::MessageLevel::Warning)
+        .set_buttons(rfd::MessageButtons::OkCancel)
+        .show()
+        .await;
+    confirmation_accepted(result)
 }
+
+fn confirmation_accepted(result: rfd::MessageDialogResult) -> bool {
+    result == rfd::MessageDialogResult::Ok
+}
+
 pub(super) async fn copy(ui: Ui, text: &str) {
-    match document::eval(&format!(
-        "await navigator.clipboard.writeText({});return true;",
-        json!(text)
-    ))
-    .join::<bool>()
-    .await
-    {
-        Ok(true) => ui.notify("已复制", "success"),
-        _ => ui.notify("复制失败，请手动选择地址复制", "danger"),
+    #[cfg(windows)]
+    let owner = {
+        use dioxus::desktop::tao::platform::windows::WindowExtWindows;
+        dioxus::desktop::window().hwnd()
+    };
+    #[cfg(not(windows))]
+    let owner = 0;
+    let text = text.to_owned();
+    match tokio::task::spawn_blocking(move || desktop::write_clipboard(owner, &text)).await {
+        Ok(Ok(())) => ui.notify("已复制", "success"),
+        Ok(Err(error)) => ui.notify(format!("复制失败：{error}。请手动选择地址复制"), "danger"),
+        Err(error) => ui.notify(
+            format!("复制任务失败：{error}。请手动选择地址复制"),
+            "danger",
+        ),
     }
 }
 
@@ -180,16 +197,28 @@ pub(super) fn Poster(src: String, name: String, #[props(default)] class: String)
     let mut failed = use_signal(|| false);
     rsx! {div{class:"poster {class}",if !src.is_empty()&&!*failed.read(){img{src,alt:"",loading:"lazy",decoding:"async",draggable:"false",onerror:move|_|failed.set(true)}}else{span{class:"poster-fallback","{name.trim().chars().next().unwrap_or('?')}"}}}}
 }
+fn card_target(vod: &Value) -> Result<Page> {
+    let id = s(vod, "vod_id");
+    if id.starts_with("msearch:") {
+        let title = s(vod, "vod_name");
+        let title = title.trim();
+        if title.is_empty() || title.len() > 2048 || title.chars().any(char::is_control) {
+            anyhow::bail!("推荐作品缺少有效的搜索名称");
+        }
+        return Ok(Page::Search(title.into()));
+    }
+    Ok(Page::Detail(s(vod, "siteKey"), id))
+}
 #[component]
 pub(super) fn VodCard(vod: Value) -> Element {
     let ui = use_context::<Ui>();
-    let target = Page::Detail(s(&vod, "siteKey"), s(&vod, "vod_id"));
+    let target = card_target(&vod).map_err(|error| error.to_string());
     let name = s(&vod, "vod_name");
     let count = array(&vod["allSiteKeys"]).len();
     let site = s(&vod, "siteName");
     let remarks = s(&vod, "vod_remarks");
     let score = s(&vod, "vod_score");
-    rsx! {a{href:"#",class:"vod-card",onclick:move|e|{e.prevent_default();ui.go(target.clone());},Poster{key:"{vod}",src:s(&vod,"vod_pic"),name:name.clone()}div{class:"vod-card-body",div{class:"vod-card-title",title:name.clone(),"{name}"}div{class:"vod-card-meta",span{class:"vod-card-remarks","{remarks}"}if number(&vod["vod_score"],0.0)>0.0{span{class:"vod-card-score","{score}"}}}}div{class:"vod-card-footer",span{class:"tag tag-outline","{site}"}if count>1{span{class:"tag tag-accent","{count} 个源"}}}}}
+    rsx! {a{href:"#",class:"vod-card",onclick:move|e|{e.prevent_default();match &target {Ok(page)=>ui.go(page.clone()),Err(error)=>ui.notify(error,"danger")}},Poster{key:"{vod}",src:s(&vod,"vod_pic"),name:name.clone()}div{class:"vod-card-body",div{class:"vod-card-title",title:name.clone(),"{name}"}div{class:"vod-card-meta",span{class:"vod-card-remarks","{remarks}"}if number(&vod["vod_score"],0.0)>0.0{span{class:"vod-card-score","{score}"}}}}div{class:"vod-card-footer",span{class:"tag tag-outline","{site}"}if count>1{span{class:"tag tag-accent","{count} 个源"}}}}}
 }
 #[component]
 pub(super) fn FirstRun() -> Element {
@@ -206,4 +235,93 @@ pub(super) fn PresetRows() -> Element {
 pub(super) fn Toasts() -> Element {
     let mut ui = use_context::<Ui>();
     rsx! {div{class:"toast-wrap",for toast in ui.toasts.read().iter(){{let id=s(toast,"id");let text=s(toast,"text");let kind=s(toast,"kind");rsx!{div{key:"{id}",class:"toast toast-{kind}",onclick:move|_|ui.toasts.write().retain(|v|s(v,"id")!=id),span{class:"toast-icon",if kind=="success"{"✓"}else if kind=="danger"{"×"}else{"!"}}span{class:"toast-text","{text}"}}}}}}}
+}
+
+#[cfg(test)]
+mod confirmation_tests {
+    use super::confirmation_accepted;
+    use rfd::MessageDialogResult;
+
+    #[test]
+    fn cancel_and_closed_dialogs_do_not_authorize_deletion() {
+        for result in [
+            MessageDialogResult::Cancel,
+            MessageDialogResult::No,
+            MessageDialogResult::Yes,
+            MessageDialogResult::Custom("unknown".into()),
+        ] {
+            assert!(!confirmation_accepted(result));
+        }
+        assert!(confirmation_accepted(MessageDialogResult::Ok));
+    }
+}
+
+#[cfg(test)]
+mod card_navigation_tests {
+    use super::*;
+    use dioxus::{
+        core::Mutation,
+        html::{PlatformEventData, SerializedMouseData},
+    };
+    use std::{any::Any, rc::Rc};
+
+    fn harness() -> Element {
+        let ui = test_support::provide_ui();
+        rsx! { VodCard { vod:ui.settings.read()["fixtureCard"].clone() } }
+    }
+    #[test]
+    fn invalid_recommendation_titles_do_not_become_detail_requests() {
+        for title in [
+            String::new(),
+            "   ".into(),
+            "作品\n伪造".into(),
+            "a".repeat(2049),
+        ] {
+            assert!(card_target(&json!({"vod_id":"msearch:42","vod_name":title})).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn recommendation_cards_start_search_by_title_and_regular_cards_keep_details() {
+        for (id, name, expected) in [
+            (
+                "msearch:42",
+                "  测试作品  ",
+                Page::Search("测试作品".into()),
+            ),
+            (
+                "42",
+                "测试作品",
+                Page::Detail("fixture-site".into(), "42".into()),
+            ),
+        ] {
+            let (_folder, mut dom, ui, mutations) = test_support::build_with_services(
+                harness,
+                |store| {
+                    store.save_settings(&json!({"fixtureCard":{"vod_id":id,"vod_name":name,"siteKey":"fixture-site"}})).unwrap();
+                },
+                |_| {},
+            );
+            let id = mutations
+                .edits
+                .iter()
+                .find_map(|edit| match edit {
+                    Mutation::NewEventListener { name, id } if name == "click" => Some(*id),
+                    _ => None,
+                })
+                .expect("card click listener");
+            dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+            let event = Event::new(
+                Rc::new(PlatformEventData::new(Box::<SerializedMouseData>::default()))
+                    as Rc<dyn Any>,
+                true,
+            );
+            dom.runtime().handle_event("click", event, id);
+            dom.render_immediate_to_vec();
+            assert_eq!(*ui.page.peek(), expected);
+            if let Page::Search(title) = expected {
+                assert_eq!(*ui.keyword.peek(), title);
+            }
+        }
+    }
 }

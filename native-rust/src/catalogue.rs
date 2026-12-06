@@ -70,6 +70,7 @@ impl Catalogue {
             number(&self.sources.store.settings()?["timeout"], 20.0),
         );
         let revision = self.sources.revision();
+        let generation = self.cache.generation();
         let identity = json!([
             revision,
             site["sourceId"],
@@ -114,7 +115,8 @@ impl Catalogue {
                     {
                         continue;
                     }
-                    this.cache.insert(
+                    this.cache.insert_if_generation(
+                        generation,
                         format!("detail:{identity}:{id}"),
                         raw,
                         Duration::from_secs(120),
@@ -369,6 +371,7 @@ impl Catalogue {
     }
 
     pub async fn classes(self: &Arc<Self>, site: &Value) -> Result<Vec<Value>> {
+        let generation = self.cache.generation();
         let key = format!("classes:{}:{}", self.sources.revision(), site);
         if let Some(value) = self.cache.read(&key) {
             return Ok(array(&value));
@@ -377,18 +380,77 @@ impl Catalogue {
         let site = site.clone();
         let cache_key = key.clone();
         let revision = self.sources.revision();
-        Ok(array(&self.cache.coalesce(key,async move {
-            let payload=if !s(&site,"spiderClass").is_empty(){this.spider.call(&site,"home",json!({"filter":true}),120.0,&CancellationToken::new()).await?}
-                else{this.request_cms(&site,json!({"ac":"list"}),None).await?};
-            if !cms::is_ok(&payload){bail!("接口返回异常：{}",s(&payload,"msg"));}
-            let classes:Vec<_>=array(&payload["class"]).into_iter().filter_map(|v| {
-                let id=v.get("type_id").or_else(||v.get("id")).or_else(||v.get("tid")).map(crate::model::text).unwrap_or_default();
-                let name=v.get("type_name").or_else(||v.get("name")).or_else(||v.get("title")).map(crate::model::text).unwrap_or_default();
-                let pid=v.get("type_pid").or_else(||v.get("pid")).map(crate::model::text).unwrap_or_else(||"0".into());
-                if id.is_empty()||name.is_empty(){None}else{Some(json!({"id":id,"name":name,"pid":if pid.is_empty(){"0"}else{&pid}}))}
-            }).collect();
-            let value=json!(classes);if revision==this.sources.revision(){this.cache.insert(cache_key,value.clone(),Duration::from_secs(600),512);}Ok(value)
-        }).await?))
+        Ok(array(
+            &self
+                .cache
+                .coalesce(key, async move {
+                    let payload = if !s(&site, "spiderClass").is_empty() {
+                        this.spider
+                            .call(
+                                &site,
+                                "home",
+                                json!({"filter":true}),
+                                120.0,
+                                &CancellationToken::new(),
+                            )
+                            .await?
+                    } else {
+                        this.request_cms(&site, json!({"ac":"list"}), None).await?
+                    };
+                    if !cms::is_ok(&payload) {
+                        bail!("接口返回异常：{}", s(&payload, "msg"));
+                    }
+                    let classes: Vec<_> = array(&payload["class"])
+                        .into_iter()
+                        .filter_map(|mut class| {
+                            let id = class
+                                .get("type_id")
+                                .or_else(|| class.get("id"))
+                                .or_else(|| class.get("tid"))
+                                .map(crate::model::text)
+                                .unwrap_or_default();
+                            let name = class
+                                .get("type_name")
+                                .or_else(|| class.get("name"))
+                                .or_else(|| class.get("title"))
+                                .map(crate::model::text)
+                                .unwrap_or_default();
+                            let pid = class
+                                .get("type_pid")
+                                .or_else(|| class.get("pid"))
+                                .map(crate::model::text)
+                                .filter(|value| !value.is_empty())
+                                .unwrap_or_else(|| "0".into());
+                            if id.is_empty() || name.is_empty() || !class.is_object() {
+                                return None;
+                            }
+                            for field in ["filters", "filter_select"] {
+                                if class.get(field).is_none()
+                                    && let Some(value) = payload[field].get(&id)
+                                {
+                                    class[field] = value.clone();
+                                }
+                            }
+                            class["id"] = json!(id);
+                            class["name"] = json!(name);
+                            class["pid"] = json!(pid);
+                            Some(class)
+                        })
+                        .collect();
+                    let value = json!(classes);
+                    if revision == this.sources.revision() {
+                        this.cache.insert_if_generation(
+                            generation,
+                            cache_key,
+                            value.clone(),
+                            Duration::from_secs(600),
+                            512,
+                        );
+                    }
+                    Ok(value)
+                })
+                .await?,
+        ))
     }
 
     pub async fn home(self: &Arc<Self>, force: bool) -> Result<Vec<Value>> {
@@ -401,6 +463,7 @@ impl Catalogue {
         on_progress: Option<LoadProgress>,
     ) -> Result<Vec<Value>> {
         let revision = self.sources.revision();
+        let generation = self.cache.generation();
         let key = format!("home:{revision}");
         if !force && let Some(value) = self.cache.read(&key) {
             if let Some(callback) = &on_progress {
@@ -499,7 +562,8 @@ impl Catalogue {
                             600
                         };
                         if revision == this.sources.revision() {
-                            this.cache.insert(
+                            this.cache.insert_if_generation(
+                                generation,
                                 cache_key,
                                 value.clone(),
                                 Duration::from_secs(ttl),
@@ -526,8 +590,13 @@ impl Catalogue {
             600
         };
         if revision == self.sources.revision() {
-            self.cache
-                .insert(key, json!(sections), Duration::from_secs(ttl), 512);
+            self.cache.insert_if_generation(
+                generation,
+                key,
+                json!(sections),
+                Duration::from_secs(ttl),
+                512,
+            );
         }
         Ok(sections)
     }
@@ -535,19 +604,40 @@ impl Catalogue {
     async fn home_section(self: &Arc<Self>, plan: Value) -> Value {
         let site = &plan["site"];
         let tid = s(&plan, "typeId");
+        let cancel = CancellationToken::new();
+        let _cancel_on_drop = cancel.clone().drop_guard();
+        let budget = Duration::from_secs(120);
+        let started = Instant::now();
         let mut out = json!({"key":plan["key"],"title":plan["title"],"origin":plan["origin"],"siteKey":site["key"],"siteName":site["name"],"items":[]});
-        let result = async {
+        let operation = async {
             let payload = if !s(site, "spiderClass").is_empty() {
                 if tid.is_empty() {
-                    self.spider
-                        .call(
-                            site,
-                            "home",
-                            json!({"filter":true}),
-                            120.0,
-                            &CancellationToken::new(),
-                        )
-                        .await?
+                    let mut payload = self
+                        .spider
+                        .call(site, "home", json!({"filter":true}), 120.0, &cancel)
+                        .await?;
+                    let home_video = crate::spider::native_manifest(site).is_some_and(|manifest| {
+                        array(&manifest["capabilities"])
+                            .iter()
+                            .any(|capability| capability == "homeVideo")
+                    });
+                    if cms::is_ok(&payload) && array(&payload["list"]).is_empty() && home_video {
+                        let remaining = budget.saturating_sub(started.elapsed());
+                        if remaining.is_zero() {
+                            bail!("首页内容请求整体超时");
+                        }
+                        payload = self
+                            .spider
+                            .call(
+                                site,
+                                "homeVideo",
+                                json!({}),
+                                remaining.as_secs_f64(),
+                                &cancel,
+                            )
+                            .await?;
+                    }
+                    payload
                 } else {
                     self.spider
                         .call(
@@ -555,7 +645,7 @@ impl Catalogue {
                             "category",
                             json!({"tid":tid,"pg":"1","filter":true,"extend":{}}),
                             120.0,
-                            &CancellationToken::new(),
+                            &cancel,
                         )
                         .await?
                 }
@@ -574,8 +664,15 @@ impl Catalogue {
                 bail!("这一个内容位没有返回数据");
             }
             Ok::<_, anyhow::Error>(items)
-        }
-        .await;
+        };
+        let result = if !s(site, "spiderClass").is_empty() {
+            tokio::time::timeout(budget, operation)
+                .await
+                .context("首页内容请求整体超时")
+                .and_then(|result| result)
+        } else {
+            operation.await
+        };
         match result {
             Ok(items) => out["items"] = json!(items),
             Err(error) => out["error"] = json!(format!("{error:#}")),
@@ -589,6 +686,15 @@ pub fn content_site(site: &Value) -> bool {
         && s(site, "unsupported").is_empty()
         && (!s(site, "spiderClass").is_empty()
             || ([3, 4].contains(&site["type"].as_i64().unwrap_or(2)) && !s(site, "api").is_empty()))
+}
+pub fn locally_supported_site(site: &Value) -> bool {
+    s(site, "unsupported").is_empty()
+        && if !s(site, "spiderClass").is_empty() {
+            crate::spider::native_supported(site)
+        } else {
+            [3, 4].contains(&site["type"].as_i64().unwrap_or(2))
+                && crate::http::is_http_url(&s(site, "api"))
+        }
 }
 pub fn fail(site: &Value, message: &str, ms: u64) -> Value {
     json!({"siteKey":site["key"],"siteName":site["name"],"ok":false,"ms":ms,"message":message,"list":[]})

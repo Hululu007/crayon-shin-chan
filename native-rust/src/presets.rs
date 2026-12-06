@@ -22,9 +22,9 @@ pub fn add(sources: &Sources, id: &str) -> Result<Value> {
             }
             if !path.exists() {
                 let content: &[u8] = if id == "website-sources" {
-                    include_bytes!("../../samples/website-sources.json")
+                    include_bytes!("../assets/presets/website-sources.json")
                 } else {
-                    include_bytes!("../../samples/public-sources.json")
+                    include_bytes!("../assets/presets/public-sources.json")
                 };
                 std::fs::write(&path, content).context("无法写入内置订阅")?;
             }

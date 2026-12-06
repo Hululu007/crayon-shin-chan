@@ -1,5 +1,12 @@
 use super::*;
-use crate::ai;
+use crate::{
+    ai,
+    capture_contract::{
+        CaptureCommand, CaptureEnvelope, CaptureLimits, CaptureMetadata, CaptureReply,
+        CaptureResult, CaptureTransaction, FrameBudget, MAX_FRAMES,
+    },
+};
+use tokio::time::{Duration, timeout};
 
 #[derive(Clone, Copy)]
 struct SummaryState {
@@ -28,7 +35,7 @@ fn run(mut state: SummaryState, ui: Ui, input: Value, visual: bool) {
     spawn(async move {
         let outcome = async {
             let frames = if visual {
-                capture(state, &cancel).await?
+                capture(state, ui, &cancel).await?
             } else {
                 Vec::new()
             };
@@ -51,54 +58,114 @@ fn run(mut state: SummaryState, ui: Ui, input: Value, visual: bool) {
     });
 }
 
-struct Restore(String);
-impl Drop for Restore {
-    fn drop(&mut self) {
-        let _ = document::eval(&format!(
-            "window.__crayonPlayers?.get({})?.__restoreCapture?.();",
-            json!(self.0)
-        ));
+struct Restore {
+    transaction: CaptureTransaction,
+    armed: bool,
+}
+
+async fn capture_command(command: &CaptureEnvelope, wait: Duration) -> Result<CaptureResult> {
+    let mut bridge = document::eval(CAPTURE_BRIDGE);
+    bridge.send(command)?;
+    let reply = timeout(wait, bridge.recv::<CaptureReply>())
+        .await
+        .map_err(|_| anyhow::anyhow!("抽帧播放桥响应超时"))??;
+    command.validate_reply(reply)
+}
+
+impl Restore {
+    async fn command(&mut self, command: CaptureCommand, wait: Duration) -> Result<CaptureResult> {
+        let command = self.transaction.command(command)?;
+        if matches!(command.command, CaptureCommand::BeginCapture { .. }) {
+            self.armed = true;
+        }
+        capture_command(&command, wait).await
+    }
+
+    async fn finish(&mut self, metadata: Option<CaptureMetadata>) -> Result<()> {
+        if !self.armed {
+            return Ok(());
+        }
+        let result = self
+            .command(CaptureCommand::RestoreCapture, Duration::from_secs(6))
+            .await?;
+        let CaptureResult::Restored(restored) = result else {
+            anyhow::bail!("抽帧播放桥未确认恢复");
+        };
+        if let Some(metadata) = metadata {
+            metadata.validate_restored(&restored)?;
+        }
+        self.armed = false;
+        Ok(())
     }
 }
 
-async fn capture(mut state: SummaryState, cancel: &CancellationToken) -> Result<Vec<Value>> {
-    let mut bridge = document::eval(CAPTURE);
-    let metadata = bridge
-        .recv::<Value>()
-        .await
-        .map_err(|e| anyhow::anyhow!("播放器还没准备好：{e}"))?;
-    if metadata["ok"] != true {
-        anyhow::bail!("{}", s(&metadata, "error"));
-    }
-    let _restore = Restore(s(&metadata, "session"));
-    let targets = ai::plan_frames(number(&metadata["duration"], 0.0));
-    if targets.is_empty() {
-        anyhow::bail!("这个视频拿不到时长，没法扫。等它加载出来再试。");
-    }
-    let mut frames = Vec::new();
-    let mut skipped = 0;
-    for (i, at) in targets.iter().enumerate() {
-        if cancel.is_cancelled() {
-            break;
+impl Drop for Restore {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
         }
-        state
-            .progress
-            .set(json!({"done":i,"total":targets.len(),"at":at}));
-        bridge
-            .send(json!({"at":at}))
-            .map_err(|e| anyhow::anyhow!("抽帧连接中断：{e}"))?;
-        let result = tokio::select! {biased;_=cancel.cancelled()=>break,result=bridge.recv::<Value>()=>result.map_err(|e|anyhow::anyhow!("抽帧失败：{e}"))?};
-        if result["ok"] == true {
-            frames.push(json!({"t":at,"b64":result["b64"]}));
-        } else {
-            skipped += 1;
+        let Ok(command) = self.transaction.command(CaptureCommand::RestoreCapture) else {
+            return;
+        };
+        // Component removal cancels its task; restoration must survive that scope.
+        dioxus::core::spawn_forever(async move {
+            if let Err(error) = capture_command(&command, Duration::from_secs(6)).await {
+                eprintln!("[capture] 抽帧退出恢复失败，保持历史保护：{error:#}");
+            }
+        });
+    }
+}
+
+async fn capture(
+    mut state: SummaryState,
+    ui: Ui,
+    cancel: &CancellationToken,
+) -> Result<Vec<Value>> {
+    let session = ui
+        .backend()
+        .active_session()
+        .ok_or_else(|| anyhow::anyhow!("播放器还没准备好，请等画面出来再抽帧"))?;
+    let mut restore = Restore {
+        transaction: CaptureTransaction::new(&session)?,
+        armed: false,
+    };
+    let mut metadata = None;
+    let outcome = timeout(Duration::from_secs(600), async {
+        let begun = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => anyhow::bail!("已停止"),
+            result = restore.command(CaptureCommand::BeginCapture { limits: CaptureLimits::default() }, Duration::from_secs(5)) => result?,
+        };
+        let CaptureResult::Begun(video) = begun else { anyhow::bail!("抽帧播放桥没有返回视频时长") };
+        metadata = Some(video);
+        let targets = ai::plan_frames(video.duration);
+        anyhow::ensure!(!targets.is_empty() && targets.len() <= MAX_FRAMES, "这个视频没有可抽取的时间点");
+        let total = targets.len();
+        let mut budget = FrameBudget::new(video.duration)?;
+        let mut frames = Vec::with_capacity(targets.len());
+        for (i, at) in targets.into_iter().enumerate() {
+            anyhow::ensure!(ui.backend().active_session().as_deref() == Some(session.as_str()), "播放页面已切换，抽帧已停止");
+            state.progress.set(json!({"done":i,"total":total,"at":at}));
+            let result = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => anyhow::bail!("已停止"),
+                result = restore.command(CaptureCommand::CaptureFrame { position: at }, Duration::from_secs(18)) => result?,
+            };
+            let CaptureResult::Frame(frame) = result else { anyhow::bail!("抽帧播放桥没有返回图像") };
+            frames.push(budget.accept(frame, at)?);
         }
+        Ok(frames)
+    }).await.unwrap_or_else(|_| Err(anyhow::anyhow!("抽帧超过 10 分钟，已停止并恢复播放")));
+    if let Err(error) = restore.finish(metadata).await {
+        ui.notify(
+            format!(
+                "抽帧已停止，恢复播放失败：{error:#}。播放进度仍受保护，请重试或重新打开该剧集。"
+            ),
+            "warn",
+        );
+        return Err(error);
     }
-    let _ = bridge.send(json!({"restore":true}));
-    if !cancel.is_cancelled() && frames.is_empty() {
-        anyhow::bail!("一个画面都没抓到（{skipped} 个时间点都失败了），可能这个源不让跳转。");
-    }
-    Ok(frames)
+    outcome
 }
 
 #[component]
@@ -149,38 +216,4 @@ pub(in crate::ui) fn AiSummary(input: Value) -> Element {
     }}
 }
 
-// 只操作视频、canvas 和 seek 事件；采样时间、进度、取消和 AI 请求由 Rust 控制。
-const CAPTURE: &str = r#"
-const pair=Array.from(window.__crayonPlayers||[]).find(([,art])=>art.video&&!art.option.isLive);
-if(!pair){dioxus.send({ok:false,error:'播放器还没准备好。等画面出来再点，或者先点「只看资料」。'});return;}
-const [session,art]=pair,video=art.video;
-art.__capture={time:video.currentTime,paused:video.paused};art.__emit?.('captureStart');video.pause();
-const canvas=document.createElement('canvas');
-let restoring=false,restoreTask;
-const restore=()=>restoreTask??=(async()=>{
-  if(!art.__capture)return;restoring=true;const saved=art.__capture;
-  try{await new Promise(resolve=>{const done=()=>{clearTimeout(timer);video.removeEventListener('seeked',done);resolve();};const timer=setTimeout(done,1500);video.addEventListener('seeked',done);try{video.currentTime=saved.time;}catch{done();}});}
-  finally{delete art.__capture;delete art.__restoreCapture;art.__emit?.('captureEnd');if(!saved.paused)video.play().catch(()=>{});}
-})();
-art.__restoreCapture=restore;
-dioxus.send({ok:true,session,duration:Number.isFinite(video.duration)?video.duration:0});
-try{
-  while(true){
-    const cmd=await dioxus.recv();if(cmd.restore||restoring)break;
-    try{
-      await new Promise((resolve,reject)=>{
-        if(Math.abs(video.currentTime-cmd.at)<0.06&&video.readyState>=2){resolve();return;}
-        const cleanup=()=>{clearTimeout(timer);video.removeEventListener('seeked',seeked);};
-        const seeked=()=>{cleanup();resolve();};const timer=setTimeout(()=>{cleanup();reject(new Error('跳转超时'));},15000);
-        video.addEventListener('seeked',seeked);try{video.currentTime=cmd.at;}catch(error){cleanup();reject(error);}
-      });
-      await new Promise(resolve=>{if(video.requestVideoFrameCallback){const timer=setTimeout(resolve,1000);video.requestVideoFrameCallback(()=>{clearTimeout(timer);resolve();});}else requestAnimationFrame(()=>requestAnimationFrame(resolve));});
-      if(restoring)break;
-      if(!video.videoWidth||!video.videoHeight)throw new Error('还没拿到画面尺寸');
-      canvas.width=Math.max(64,Math.min(512,video.videoWidth));canvas.height=Math.max(1,Math.round(canvas.width*video.videoHeight/video.videoWidth));
-      const ctx=canvas.getContext('2d');if(!ctx)throw new Error('拿不到 canvas 上下文');ctx.drawImage(video,0,0,canvas.width,canvas.height);
-      const image=canvas.toDataURL('image/jpeg',0.7);dioxus.send({ok:true,b64:image.slice(image.indexOf(',')+1)});
-    }catch(error){dioxus.send({ok:false,error:String(error.message||error)});}
-  }
-}finally{await restore();}
-"#;
+const CAPTURE_BRIDGE: &str = include_str!("../player_capture.js");

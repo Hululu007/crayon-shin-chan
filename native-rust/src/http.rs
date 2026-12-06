@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 pub const DEFAULT_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 pub const CONFIG_UA: &str = "okhttp/3.12.0";
+const DEFAULT_RESPONSE_BYTES: usize = 200 * 1024 * 1024;
 
 pub fn is_http_url(input: &str) -> bool {
     url::Url::parse(input).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
@@ -54,6 +55,17 @@ impl Net {
         request: Request<'_>,
         cancel: &CancellationToken,
     ) -> Result<RawResponse> {
+        self.request_limited(request, cancel, DEFAULT_RESPONSE_BYTES)
+            .await
+    }
+
+    /// Rejects known oversized bodies before reading and bounds decoded streaming bytes.
+    pub async fn request_limited(
+        &self,
+        request: Request<'_>,
+        cancel: &CancellationToken,
+        max_bytes: usize,
+    ) -> Result<RawResponse> {
         let Request {
             url,
             method,
@@ -80,14 +92,20 @@ impl Net {
             if !allow_http_error && !(200..300).contains(&status) {
                 bail!("HTTP {status}");
             }
+            if response
+                .content_length()
+                .is_some_and(|length| length > max_bytes as u64)
+            {
+                bail!("响应超过 {max_bytes} 字节上限");
+            }
             let url = response.url().to_string();
             let headers = response.headers().clone();
             let mut bytes = Vec::new();
             let mut stream = response.bytes_stream();
             while let Some(chunk) = stream.next().await {
                 let chunk = chunk.context("读取响应失败")?;
-                if bytes.len().saturating_add(chunk.len()) > 200 * 1024 * 1024 {
-                    bail!("响应超过 200MB 上限");
+                if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
+                    bail!("响应超过 {max_bytes} 字节上限");
                 }
                 bytes.extend_from_slice(&chunk);
             }
@@ -108,7 +126,19 @@ impl Net {
         timeout: f64,
         cancel: &CancellationToken,
     ) -> Result<RawResponse> {
-        self.request(
+        self.get_limited(url, headers, timeout, cancel, DEFAULT_RESPONSE_BYTES)
+            .await
+    }
+
+    pub async fn get_limited(
+        &self,
+        url: &str,
+        headers: &Value,
+        timeout: f64,
+        cancel: &CancellationToken,
+        max_bytes: usize,
+    ) -> Result<RawResponse> {
+        self.request_limited(
             Request {
                 url,
                 method: Method::GET,
@@ -118,6 +148,7 @@ impl Net {
                 allow_http_error: false,
             },
             cancel,
+            max_bytes,
         )
         .await
     }

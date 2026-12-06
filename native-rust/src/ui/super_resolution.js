@@ -2,7 +2,13 @@
 window.__crayonAttachSuperResolution = function attachSuperResolution(art, options = {}) {
   const video = art.video
   const parent = video.parentElement
-  const policy = window.__crayonCreateSuperResolutionPolicy({ mode: options.mode })
+  let plan = { mode: options.mode || 'auto', tier: 'off', reason: 'awaiting-context', bypass: true, maxTier: 'low' }
+  let lastSample = -Infinity
+  const resetPlan = () => {
+    plan = { ...plan, tier: 'off', reason: 'awaiting-context', bypass: true }
+    lastSample = -Infinity
+    options.onReset?.()
+  }
   const canvas = document.createElement('canvas')
   canvas.className = 'crayon-super-resolution'
   canvas.setAttribute('aria-hidden', 'true')
@@ -19,7 +25,7 @@ window.__crayonAttachSuperResolution = function attachSuperResolution(art, optio
   let sourceWidth = 0, sourceHeight = 0, width = 0, height = 0, frameCount = 0
   let layoutDirty = true, lastMediaTime = -1, hdrChecked = false
   let fps = 60, mediaBaseline = null, mediaWindowStart = 0, cadenceStart = 0, cadenceFrames = 0, frameIntervalMs
-  let timing = null, lastStatus = '', status = policy.snapshot()
+  let timing = null, lastStatus = '', status = { ...plan }
   const now = () => performance.now()
   const active = () => !destroyed && (!options.isCurrent || options.isCurrent())
   const publish = (state, reason) => {
@@ -28,7 +34,7 @@ window.__crayonAttachSuperResolution = function attachSuperResolution(art, optio
     const key = [status.mode, status.tier, status.reason, width, height].join(':')
     if (key !== lastStatus) { lastStatus = key; options.onStatus?.({ ...status }) }
   }
-  const hide = (reason) => { canvas.style.display = 'none'; publish(policy.snapshot(), reason) }
+  const hide = (reason) => { canvas.style.display = 'none'; publish(plan, reason) }
   const on = (target, event, callback) => {
     target.addEventListener(event, callback)
     removers.push(() => target.removeEventListener(event, callback))
@@ -236,7 +242,7 @@ void main() {
       if (sourceWidth !== video.videoWidth || sourceHeight !== video.videoHeight) {
         sourceWidth = video.videoWidth; sourceHeight = video.videoHeight
         if (gl) clearQueries()
-        timing = null; resetCadence(); hdrChecked = false; layoutDirty = true; policy.reset()
+        timing = null; resetCadence(); hdrChecked = false; layoutDirty = true; resetPlan()
       }
       if (!hdrChecked && video.readyState >= 2 && typeof VideoFrame === 'function') {
         const frame = new VideoFrame(video)
@@ -247,7 +253,11 @@ void main() {
       if (gl) poll()
       const quality = video.getVideoPlaybackQuality?.()
       const measured = timing && stamp - timing.at < 1000 ? timing : {}
-      const state = policy.update({ now: stamp, sourceWidth, sourceHeight, outputWidth: width, outputHeight: height, fps: fps * (video.playbackRate || 1), frameIntervalMs, totalFrames: quality?.totalVideoFrames ?? video.webkitDecodedFrameCount, droppedFrames: quality?.droppedVideoFrames ?? video.webkitDroppedFrameCount, ...measured, paused: video.paused || video.ended, hidden: false, supported: true })
+      if (stamp - lastSample >= 250) {
+        lastSample = stamp
+        options.onSample?.({ now: stamp, sourceWidth, sourceHeight, outputWidth: width, outputHeight: height, fps: fps * (video.playbackRate || 1), frameIntervalMs, totalFrames: quality?.totalVideoFrames ?? video.webkitDecodedFrameCount, droppedFrames: quality?.droppedVideoFrames ?? video.webkitDroppedFrameCount, gpuMs: measured.gpuMs, timingTier: measured.timingTier, paused: video.paused || video.ended, hidden: false, supported: true })
+      }
+      const state = plan
       if (state.tier !== 'off' && video.readyState >= 2 && !video.seeking) render(state.tier)
       else canvas.style.display = 'none'
       publish(state)
@@ -255,7 +265,7 @@ void main() {
     if (!failure) schedule()
   }
   function schedule() {
-    if (!active() || pending !== null || failure || document.hidden || video.paused || video.ended || policy.snapshot().mode === 'off') return
+    if (!active() || pending !== null || failure || document.hidden || video.paused || video.ended || plan.mode === 'off') return
     pendingVideo = typeof video.requestVideoFrameCallback === 'function'
     pending = pendingVideo ? video.requestVideoFrameCallback(tick) : window.requestAnimationFrame(tick)
   }
@@ -264,7 +274,7 @@ void main() {
     if (gl) clearQueries()
     layoutDirty = true; lastMediaTime = -1
     resetCadence(); timing = null
-    if (document.hidden || video.paused || video.ended) { policy.reset(); hide(document.hidden ? 'hidden' : 'paused') }
+    if (document.hidden || video.paused || video.ended) { resetPlan(); hide(document.hidden ? 'hidden' : 'paused') }
     else schedule()
   }
   for (const event of ['loadeddata', 'playing', 'pause', 'ended', 'seeked', 'resize', 'ratechange', 'enterpictureinpicture', 'leavepictureinpicture']) on(video, event, wake)
@@ -293,7 +303,14 @@ void main() {
     }
     canvas.remove()
   }
-  const setMode = (mode) => { policy.setMode(mode); wake(); if (mode === 'off') hide('disabled'); return { ...status } }
+  const setPlan = (next, context) => {
+    if (!active()) return false
+    if (context && (context[0] !== sourceWidth || context[1] !== sourceHeight || context[2] !== width || context[3] !== height)) return false
+    plan = { ...next }
+    if (plan.bypass) hide(plan.reason)
+    schedule()
+    return true
+  }
   wake()
-  return { setMode, destroy, snapshot: () => ({ ...status, frameCount }) }
+  return { setPlan, destroy, snapshot: () => ({ ...status, frameCount }) }
 }

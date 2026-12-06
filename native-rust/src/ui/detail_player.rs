@@ -1,6 +1,8 @@
 use super::*;
-use crate::{dedupe, media};
+use crate::{danmaku_timeline::DanmakuOptions, dedupe, media};
 mod ai_summary;
+#[cfg(test)]
+mod file_selection_tests;
 use ai_summary::AiSummary;
 use tokio_util::sync::CancellationToken;
 
@@ -68,10 +70,65 @@ fn episode_index_for_source(
     fallback_index.min(target_episodes.len().saturating_sub(1))
 }
 
+fn playback_subtitle(value: &Value) -> (Option<crate::subtitle::SubtitleTrack>, String) {
+    match crate::subtitle::SubtitleTrack::from_result(value) {
+        Ok(subtitle) => {
+            let warning = s(value, "subtitleError");
+            (
+                subtitle,
+                if warning.is_empty() {
+                    String::new()
+                } else {
+                    format!("字幕加载失败：{warning}")
+                },
+            )
+        }
+        Err(error) => (None, format!("字幕加载失败：{error:#}")),
+    }
+}
+
+fn playback_address(result: &Value, selected: &str) -> String {
+    if result["ok"] != true {
+        return String::new();
+    }
+    array(&result["urls"])
+        .iter()
+        .find(|variant| !selected.is_empty() && s(variant, "url") == selected)
+        .map(|variant| s(variant, "url"))
+        .unwrap_or_else(|| s(result, "url"))
+}
+
+fn native_subtitle_source(result: &Value, selected: usize) -> Option<Value> {
+    if selected == usize::MAX || result["ok"] != true {
+        return None;
+    }
+    let tracks = result["subtitles"].as_array()?;
+    tracks.get(selected).or_else(|| tracks.first()).cloned()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::episode_index_for_source;
+    use super::{
+        episode_index_for_source, native_subtitle_source, playback_address, playback_subtitle,
+    };
+    use base64::Engine;
     use serde_json::json;
+
+    #[test]
+    fn native_subtitle_selection_keeps_order_allows_off_and_rejects_failed_playback() {
+        let value = json!({"ok":true,"subtitles":[{"label":"中文","url":"opaque-a"},{"label":"English","url":"opaque-b"}]});
+        assert_eq!(native_subtitle_source(&value, 0).unwrap()["label"], "中文");
+        assert_eq!(
+            native_subtitle_source(&value, 1).unwrap()["label"],
+            "English"
+        );
+        assert_eq!(native_subtitle_source(&value, 20).unwrap()["label"], "中文");
+        assert!(native_subtitle_source(&value, usize::MAX).is_none());
+        assert!(
+            native_subtitle_source(&json!({"ok":false,"subtitles":value["subtitles"]}), 0)
+                .is_none()
+        );
+    }
 
     #[test]
     fn source_switch_finds_the_same_episode_by_name() {
@@ -88,10 +145,86 @@ mod tests {
         assert_eq!(episode_index_for_source("未收录", 9, &episodes), 1);
         assert_eq!(episode_index_for_source("未收录", 9, &[]), 0);
     }
+
+    #[test]
+    fn quality_selection_uses_only_the_current_resolved_list() {
+        let result = json!({"ok":true,"url":"https://media.invalid/default.m3u8","urls":[
+            {"name":"高清","url":"https://media.invalid/default.m3u8"},
+            {"name":"流畅","url":"https://other.invalid/480.mp4"}
+        ]});
+        assert_eq!(
+            playback_address(&result, ""),
+            "https://media.invalid/default.m3u8"
+        );
+        assert_eq!(
+            playback_address(&result, "https://other.invalid/480.mp4"),
+            "https://other.invalid/480.mp4"
+        );
+        assert_eq!(
+            playback_address(&result, "https://stale.invalid/old.mp4"),
+            "https://media.invalid/default.m3u8"
+        );
+        assert!(
+            playback_address(
+                &json!({"ok":false,"url":"https://media.invalid/bad.mp4"}),
+                ""
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn subtitle_conversion_warnings_remain_visible_without_replacing_the_video() {
+        let resolved = json!({"ok":true,"url":"https://video.invalid/episode.mp4","subtitle":null,"subtitleError":"字幕必须先转换为 WebVTT"});
+        let (subtitle, warning) = playback_subtitle(&resolved);
+        assert!(subtitle.is_none());
+        assert_eq!(warning, "字幕加载失败：字幕必须先转换为 WebVTT");
+        assert_eq!(resolved["url"], "https://video.invalid/episode.mp4");
+        assert_eq!(resolved["ok"], true);
+    }
+
+    #[test]
+    fn subtitle_display_validates_tracks_and_does_not_warn_when_no_subtitle_exists() {
+        let url = format!(
+            "data:text/vtt;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(b"WEBVTT\n")
+        );
+        let track = json!({"url":url,"kind":"vtt","label":"字幕"});
+        let (subtitle, warning) = playback_subtitle(&json!({"subtitle":track}));
+        assert!(warning.is_empty());
+        assert_eq!(subtitle.unwrap().url, url);
+        let (subtitle, warning) = playback_subtitle(
+            &json!({"subtitle":{"url":"javascript:alert(1)","kind":"vtt","label":"字幕"}}),
+        );
+        assert!(subtitle.is_none());
+        assert!(warning.starts_with("字幕加载失败："));
+        assert!(playback_subtitle(&json!({})).1.is_empty());
+    }
 }
 
 #[component]
 pub(super) fn Detail(site_key: String, vod_id: String) -> Element {
+    let ui = use_context::<Ui>();
+    if ui
+        .backend()
+        .sources
+        .site(&site_key)
+        .is_ok_and(|site| site["spiderClass"] == "com.github.catvod.spider.Config")
+    {
+        rsx! { SourceAccountAction {site_key, action:vod_id} }
+    } else if ui
+        .backend()
+        .sources
+        .site(&site_key)
+        .is_ok_and(|site| site["spiderClass"] == "com.github.catvod.spider.PanMarket")
+    {
+        rsx! { PanMarketPanel {key:"{site_key}:{vod_id}",site_key,entry:vod_id} }
+    } else {
+        rsx! { MediaDetail {site_key,vod_id} }
+    }
+}
+#[component]
+fn MediaDetail(site_key: String, vod_id: String) -> Element {
     let ui = use_context::<Ui>();
     let key = site_key.clone();
     let id = vod_id.clone();
@@ -229,18 +362,31 @@ fn EpisodePlayer(detail: Value, line_index: usize, ep_index: usize) -> Element {
     let line2 = line.clone();
     let raw2 = raw.clone();
     let mut retry = use_signal(|| 0u64);
+    let mut quality = use_signal(String::new);
+    let mut quality_busy = use_signal(|| false);
+    let mut subtitle_choice = use_signal(|| 0_usize);
+    let mut subtitle_busy = use_signal(|| false);
+    let mut autoplay = use_signal(|| true);
     let mut session = use_signal(String::new);
     let danmaku = use_signal(Vec::<Value>::new);
-    let cancel = use_hook(CancellationToken::new);
+    let cancel = use_hook(move || ui.backend().shutdown.child_token());
+    let resolve_owner =
+        use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None::<CancellationToken>)));
     let cleanup = cancel.clone();
     use_drop(move || cleanup.cancel());
-    let resolved = use_resource(move || {
+    let subtitle_cancel = cancel.clone();
+    let mut resolved = use_resource(move || {
         let detail = detail2.clone();
         let line = line2.clone();
         let raw = raw2.clone();
         let cancel = cancel.clone();
+        let resolve_owner = resolve_owner.clone();
         let _ = *retry.read();
         async move {
+            let cancel = cancel.child_token();
+            if let Some(previous) = resolve_owner.borrow_mut().replace(cancel.clone()) {
+                previous.cancel();
+            }
             if raw.is_empty() {
                 return Err("这条线路没有这个集数，换一条线路试试".into());
             }
@@ -255,13 +401,82 @@ fn EpisodePlayer(detail: Value, line_index: usize, ep_index: usize) -> Element {
                 .map_err(|e| format!("{e:#}"))
         }
     });
+    let loaded_subtitle = use_resource(move || {
+        let source = resolved
+            .read()
+            .as_ref()
+            .and_then(|value| value.as_ref().ok())
+            .and_then(|value| native_subtitle_source(value, *subtitle_choice.read()));
+        let cancel = subtitle_cancel.child_token();
+        async move {
+            let _guard = cancel.clone().drop_guard();
+            let Some(source) = source else {
+                return (String::new(), Ok(None));
+            };
+            let address = s(&source, "url");
+            let result = ui
+                .backend()
+                .media
+                .load_subtitle(&source, &cancel)
+                .await
+                .map(Some)
+                .map_err(|error| format!("{error:#}"));
+            (address, result)
+        }
+    });
     let result = resolved.read().clone();
     let address = result
         .as_ref()
         .and_then(|v| v.as_ref().ok())
-        .filter(|v| v["ok"] == true)
-        .map(|v| s(v, "url"))
+        .map(|value| playback_address(value, &quality.read()))
         .unwrap_or_default();
+    let variants = result
+        .as_ref()
+        .and_then(|value| value.as_ref().ok())
+        .filter(|value| value["ok"] == true)
+        .map(|value| array(&value["urls"]))
+        .unwrap_or_default();
+    let file_selection = result
+        .as_ref()
+        .and_then(|value| value.as_ref().ok())
+        .is_some_and(|value| value["selectionKind"] == "file");
+    let needs_selection = file_selection && address.is_empty() && !variants.is_empty();
+    let (mut subtitle, mut subtitle_error) =
+        match result.as_ref().and_then(|value| value.as_ref().ok()) {
+            Some(value) => playback_subtitle(value),
+            None => (None, String::new()),
+        };
+    let subtitle_sources = result
+        .as_ref()
+        .and_then(|value| value.as_ref().ok())
+        .filter(|value| value["ok"] == true)
+        .map(|value| array(&value["subtitles"]))
+        .unwrap_or_default();
+    let selected_subtitle = result
+        .as_ref()
+        .and_then(|value| value.as_ref().ok())
+        .and_then(|value| native_subtitle_source(value, *subtitle_choice.read()));
+    let mut subtitle_pending = false;
+    if !subtitle_sources.is_empty() {
+        subtitle = None;
+        subtitle_error.clear();
+        if let Some(source) = selected_subtitle {
+            let expected = s(&source, "url");
+            match loaded_subtitle.read().as_ref() {
+                Some((address, result)) if address == &expected => match result {
+                    Ok(track) => subtitle = track.clone(),
+                    Err(error) => subtitle_error = format!("字幕加载失败：{error}"),
+                },
+                _ => subtitle_pending = true,
+            }
+        }
+    }
+    let source_danmaku = result
+        .as_ref()
+        .and_then(|value| value.as_ref().ok())
+        .filter(|value| value["ok"] == true)
+        .map(|value| json!({"danmaku":value["danmaku"],"sourceDanmaku":value["sourceDanmaku"]}))
+        .unwrap_or_else(|| json!({}));
     let error = result
         .as_ref()
         .and_then(|v| match v {
@@ -287,18 +502,51 @@ fn EpisodePlayer(detail: Value, line_index: usize, ep_index: usize) -> Element {
     );
     let alternatives = sources_for(ui, &detail);
     let clipboard = address.clone();
-    let browser = if address.is_empty() {
-        raw.clone()
-    } else {
-        address.clone()
-    };
+    let browser = media_address_label(if address.is_empty() { &raw } else { &address });
+    let shown_address = media_address_label(&raw);
     let title = format!("{} {}", s(&detail, "vod_name"), s(&episode, "name"));
+    // A resource retains its previous value while refreshing. Clear it before
+    // remounting so a retired opaque media session cannot be attached again.
+    let mut retry_playback = move |_| {
+        session.set(String::new());
+        quality.set(String::new());
+        quality_busy.set(false);
+        resolved.clear();
+        retry += 1;
+    };
     rsx! {div{class:"page page-player",div{class:"detail-head",button{class:"btn btn-sm",onclick:move|_|ui.go(back.clone()),Icon{name:"chevron-left",size:14}"返回"}span{class:"detail-title-inline",{s(&detail,"vod_name")}}span{class:"text-3 fs-12",{s(&line,"name")}" · "{s(&episode,"name")}}}
-        div{class:"player-layout",div{class:"player-main",if !address.is_empty(){PlaybackStage{key:"{address}:{retry}",address:address.clone(),title,entry,onsession:move |_|{},onready:move |id|session.set(id)}}else{div{class:"player-stage",if result.is_none(){div{class:"player-stage-note",span{class:"spin"}"这条线路给的不是直链，正在换播放地址…"}}}}
-            if !error.is_empty(){div{class:"banner banner-danger","{error}" button{class:"btn btn-sm",onclick:move|_|retry+=1,"重试"}}}
-            DanmakuPanel{title:s(&detail,"vod_name"),danmaku,session}
+        div{class:"player-layout",div{class:"player-main",if !address.is_empty() && !subtitle_pending {PlaybackStage{key:"{address}:{retry}:{subtitle_choice}",address:address.clone(),title,entry,subtitle,autoplay:*autoplay.read(),onsession:move |_|{},onready:move |id|session.set(id),onretry:retry_playback}}else{div{class:"player-stage",if needs_selection {div{class:"player-stage-note",role:"status","种子包含多个媒体文件，请先选择播放文件。"}}else if subtitle_pending {div{class:"player-stage-note",span{class:"spin"}"正在由 Rust 加载字幕…"}}else if result.is_none(){div{class:"player-stage-note",span{class:"spin"}"这条线路给的不是直链，正在换播放地址…"}}}}
+            if variants.len()>1 || needs_selection { PlaybackQuality { variants,address:address.clone(),file_selection,busy:*quality_busy.read(),onchoose:move |address:String|{
+                if *quality_busy.peek(){return;}
+                quality_busy.set(true);
+                let current=if needs_selection { String::new() } else { session.peek().clone() };
+                let generation=*retry.peek();
+                spawn(async move{
+                    if let Some(should_play)=ui.report(ui.backend().prepare_quality_switch(&current).await){
+                        if *retry.peek()!=generation {return;}
+                        autoplay.set(should_play);
+                        quality.set(address);
+                    }
+                    if *retry.peek()==generation {quality_busy.set(false);}
+                });
+            } } }
+            if !subtitle_sources.is_empty() { PlaybackSubtitles { sources:subtitle_sources,selected:*subtitle_choice.read(),busy:*subtitle_busy.read(),onchoose:move |index| {
+                if *subtitle_busy.peek() { return; }
+                subtitle_busy.set(true);
+                let current = session.peek().clone();
+                spawn(async move {
+                    if let Some(should_play) = ui.report(ui.backend().prepare_quality_switch(&current).await) {
+                        autoplay.set(should_play);
+                        subtitle_choice.set(index);
+                    }
+                    subtitle_busy.set(false);
+                });
+            } } }
+            if !error.is_empty(){div{class:"banner banner-danger","{error}" button{class:"btn btn-sm",onclick:move |_|retry_playback(()),"重试"}}}
+            if !subtitle_error.is_empty(){div{class:"banner banner-danger",role:"alert","{subtitle_error}"}}
+            DanmakuPanel{title:s(&detail,"vod_name"),danmaku,session,source:source_danmaku}
             div{class:"player-bar",button{class:"btn btn-sm",disabled:ep_index==0,onclick:move|_|ui.go(prev.clone()),Icon{name:"chevron-left",size:13}"上一集"}button{class:"btn btn-sm",disabled:ep_index+1>=episodes.len(),onclick:move|_|ui.go(next.clone()),"下一集" Icon{name:"chevron-right",size:13}}span{class:"grow"}button{class:"btn btn-sm",disabled:clipboard.is_empty(),onclick:move|_|{let text=clipboard.clone();spawn(async move{copy(ui,&text).await;});},Icon{name:"link",size:13}"复制地址"}}
-            button{class:"player-url mono",title:browser.clone(),onclick:move|_|{ui.report(opener::open(&browser).map_err(anyhow::Error::from));},span{class:"player-url-text","{raw}"}span{class:"player-url-go",Icon{name:"external",size:12}"浏览器打开"}}
+            div{class:"field-hint mono",title:browser,aria_label:"当前播放地址","{shown_address}"}
             AiSummary{input}
         }aside{class:"player-side",div{class:"player-side-head",Poster{src:s(&detail,"vod_pic"),name:s(&detail,"vod_name"),class:"poster-side"}div{div{class:"player-side-title",{s(&detail,"vod_name")}}div{class:"text-3 fs-12",{s(&line,"name")}}div{class:"text-3 fs-12","第 {ep_index+1} / {episodes.len()} 集"}}}
             div{class:"player-sources",div{class:"player-side-label","片源"}div{class:"source-chips",for source in alternatives{SourceItem{source,current_key:s(&detail,"siteKey"),current_id:s(&detail,"vod_id"),playing:true,episode_name:s(&episode,"name"),episode_index:ep_index}}}button{class:"btn btn-sm",onclick:move|_|{let name=s(&detail,"vod_name");spawn(async move{let svc=ui.backend();if let Some(result)=ui.report(svc.catalogue.search(&name,json!({}),None).await){ui.results.set(array(&result["results"]));}});},Icon{name:"search",size:13}"找其它片源"}}
@@ -307,11 +555,445 @@ fn EpisodePlayer(detail: Value, line_index: usize, ep_index: usize) -> Element {
     }}
 }
 
+#[cfg(test)]
+mod transport_address_tests {
+    use super::*;
+    use crate::ui::test_support;
+    use tokio::time::{Duration, timeout};
+
+    fn harness() -> Element {
+        let ui = test_support::provide_ui();
+        let address = s(&ui.settings.read(), "fixtureTransportAddress");
+        let detail = json!({"siteKey":"","vod_id":"fixture","vod_name":"Transport DOM fixture","lines":[
+            {"name":"本地线路","episodes":[{"name":"第一集","url":address}]}
+        ]});
+        rsx! {EpisodePlayer {detail,line_index:0,ep_index:0}}
+    }
+
+    fn assert_hidden(dom: &VirtualDom, address: &str, label: &str) {
+        let view = test_support::rendered(dom);
+        assert!(view.text.contains(label), "{}", view.text);
+        let rendered = format!("{}\n{}", view.text, view.attributes);
+        for secret in [
+            address,
+            "private-host.invalid",
+            "private-user",
+            "private-password",
+            "private-path",
+            "private-key",
+            "239.123.45.67",
+            "127.0.0.1:54321",
+        ] {
+            assert!(
+                !rendered.contains(secret),
+                "transport detail reached the DOM: {secret}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn episode_transport_addresses_stay_hidden_before_and_after_resolution() {
+        for (address, label) in [
+            (
+                "rtmp://private-host.invalid/live/private-path?token=private-key",
+                "RTMP 直播（地址已隐藏）",
+            ),
+            (
+                "rtsp://private-user:private-password@private-host.invalid/private-path?token=private-key",
+                "RTSP 直播（地址已隐藏）",
+            ),
+            ("udp://@239.123.45.67:5004", "UDP 直播（地址已隐藏）"),
+            ("rtp://@127.0.0.1:54321", "RTP 直播（地址已隐藏）"),
+        ] {
+            let (_folder, mut dom, _) = test_support::build_with_store(harness, |store| {
+                store
+                    .save_settings(
+                        &json!({"fixtureTransportAddress":address,"danmaku":{"enabled":false}}),
+                    )
+                    .unwrap();
+            });
+            assert_hidden(&dom, address, label);
+            timeout(Duration::from_secs(1), async {
+                loop {
+                    dom.render_immediate_to_vec();
+                    if test_support::rendered(&dom)
+                        .components
+                        .iter()
+                        .any(|name| name.ends_with("PlayerSurface"))
+                    {
+                        break;
+                    }
+                    dom.wait_for_work().await;
+                }
+            })
+            .await
+            .expect("episode transport resolution did not settle");
+            assert_hidden(&dom, address, label);
+        }
+    }
+}
+
+#[cfg(test)]
+mod flv_retry_tests {
+    use super::*;
+    use crate::ui::test_support;
+    use axum::{
+        Router,
+        body::{Body, Bytes},
+        http::{StatusCode, Uri},
+        response::IntoResponse,
+        routing::get,
+    };
+    use dioxus::core::{DynamicNode, ElementId, TemplateAttribute, TemplateNode, VNode};
+    use std::{
+        any::Any,
+        convert::Infallible,
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
+    use tokio::sync::Notify;
+
+    struct StreamClosed(Arc<Notify>);
+    impl Drop for StreamClosed {
+        fn drop(&mut self) {
+            self.0.notify_one();
+        }
+    }
+
+    struct Fixture {
+        base: String,
+        resolves: Arc<AtomicUsize>,
+        release_retry: Arc<Notify>,
+        closed: Arc<Notify>,
+        task: tokio::task::JoinHandle<()>,
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+    impl Fixture {
+        async fn new() -> Self {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let resolves = Arc::new(AtomicUsize::new(0));
+            let release_retry = Arc::new(Notify::new());
+            let closed = Arc::new(Notify::new());
+            let app = Router::new().fallback(get({
+                let base = base.clone();
+                let resolves = resolves.clone();
+                let release_retry = release_retry.clone();
+                let closed = closed.clone();
+                move |uri: Uri| {
+                    let base = base.clone();
+                    let resolves = resolves.clone();
+                    let release_retry = release_retry.clone();
+                    let closed = closed.clone();
+                    async move {
+                        let payload = match uri.path() {
+                            "/x/web-interface/nav" => json!({"code":0,"data":{"isLogin":false,"vipStatus":0}}),
+                            "/x/player/playurl" => {
+                                if resolves.fetch_add(1, Ordering::SeqCst) == 1 {
+                                    release_retry.notified().await;
+                                }
+                                json!({"code":0,"data":{"quality":32,"format":"flv","timelength":30000,"durl":[
+                                    {"order":1,"length":10000,"size":4096,"url":format!("{base}/cdn/open.flv")},
+                                    {"order":2,"length":20000,"size":4096,"url":format!("{base}/cdn/part2.flv")}
+                                ]}})
+                            }
+                            "/cdn/open.flv" => {
+                                let stream = futures_util::stream::unfold(
+                                    (StreamClosed(closed), false),
+                                    |(guard, sent)| async move {
+                                        if sent { std::future::pending::<()>().await; }
+                                        Some((Ok::<_, Infallible>(Bytes::from_static(b"FLVfixture")), (guard, true)))
+                                    },
+                                );
+                                return axum::http::Response::builder()
+                                    .header("Content-Type", "video/x-flv")
+                                    .body(Body::from_stream(stream)).unwrap().into_response();
+                            }
+                            "/cdn/part2.flv" => return ([("Content-Type", "video/x-flv")], "FLVsecond").into_response(),
+                            _ => return StatusCode::NOT_FOUND.into_response(),
+                        };
+                        axum::Json(payload).into_response()
+                    }
+                }
+            }));
+            let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            Self {
+                base,
+                resolves,
+                release_retry,
+                closed,
+                task,
+            }
+        }
+
+        fn build(&self) -> (tempfile::TempDir, VirtualDom, Ui) {
+            test_support::build_with_store(harness, |store| {
+                store.write("sources", &json!([{"id":"s","enabled":true,"url":format!("{}/config",self.base),"raw":{"sites":[{"key":"bili","name":"Bili fixture","type":3,"api":"csp_Bili","ext":{"cookie":"session=fixture"},"native":{"baseUrl":self.base}}]}}])).unwrap();
+                let sources =
+                    crate::sources::Sources::new(Arc::new(Store::open(&store.root).unwrap()))
+                        .unwrap();
+                let site = sources.sites().unwrap().remove(0);
+                store
+                    .save_settings(
+                        &json!({"fixtureBiliKey":site["key"],"danmaku":{"enabled":false}}),
+                    )
+                    .unwrap();
+            })
+        }
+    }
+
+    fn harness() -> Element {
+        let ui = test_support::provide_ui();
+        let key = s(&ui.settings.read(), "fixtureBiliKey");
+        let raw = crate::spider::make_url(&key, "B站", "42+100+32+480P");
+        let detail = json!({"siteKey":key,"vod_id":"42","vod_name":"多段重试","lines":[{"name":"B站","episodes":[{"name":"第一集","url":raw}]}]});
+        rsx! { EpisodePlayer { detail, line_index:0, ep_index:0 } }
+    }
+
+    fn visit<T>(node: &VNode, dom: &VirtualDom, find: &impl Fn(&VNode) -> Option<T>) -> Option<T> {
+        find(node).or_else(|| {
+            node.dynamic_nodes
+                .iter()
+                .enumerate()
+                .find_map(|(index, child)| match child {
+                    DynamicNode::Fragment(nodes) => {
+                        nodes.iter().find_map(|node| visit(node, dom, find))
+                    }
+                    DynamicNode::Component(component) => component
+                        .mounted_scope(index, node, dom)
+                        .and_then(|scope| visit(scope.root_node(), dom, find)),
+                    _ => None,
+                })
+        })
+    }
+
+    fn address(dom: &VirtualDom) -> Option<String> {
+        visit(dom.base_scope().root_node(), dom, &|node| {
+            let (address, _) = node.key.as_deref()?.split_once(".flv:")?;
+            address
+                .starts_with("https://crayon-inline.invalid/flv/")
+                .then(|| format!("{address}.flv"))
+        })
+    }
+
+    fn retry_button(dom: &VirtualDom) -> ElementId {
+        fn element(template: &TemplateNode, node: &VNode, dom: &VirtualDom) -> Option<ElementId> {
+            let TemplateNode::Element {
+                tag,
+                attrs,
+                children,
+                ..
+            } = template
+            else {
+                return None;
+            };
+            if *tag == "button"
+                && children.iter().any(
+                    |child| matches!(child, TemplateNode::Text { text } if *text == "重试播放"),
+                )
+            {
+                return attrs.iter().find_map(|attribute| match attribute {
+                    TemplateAttribute::Dynamic { id } => node.mounted_dynamic_attribute(*id, dom),
+                    _ => None,
+                });
+            }
+            children.iter().find_map(|child| element(child, node, dom))
+        }
+        visit(dom.base_scope().root_node(), dom, &|node| {
+            node.template
+                .roots
+                .iter()
+                .find_map(|root| element(root, node, dom))
+        })
+        .expect("播放器错误必须显示可点击的重试播放按钮")
+    }
+
+    async fn settle(dom: &mut VirtualDom, ready: impl Fn(&VirtualDom) -> bool) {
+        for _ in 0..300 {
+            dom.render_immediate_to_vec();
+            if ready(dom) {
+                return;
+            }
+            let _ = tokio::time::timeout(Duration::from_millis(10), dom.wait_for_work()).await;
+        }
+        panic!("多段重试界面未就绪：{}", test_support::rendered(dom).text);
+    }
+
+    #[tokio::test]
+    async fn failed_flv_retry_reresolves_from_ui_closes_old_stream_and_preserves_global_progress() {
+        let fixture = Fixture::new().await;
+        let (_folder, mut dom, mut ui) = fixture.build();
+        settle(&mut dom, |dom| address(dom).is_some()).await;
+        let original = address(&dom).unwrap();
+        assert_eq!(fixture.resolves.load(Ordering::SeqCst), 1);
+        let svc = ui.backend();
+        let playback = crate::playback::Playback::new(svc.store.clone());
+        let proxy = svc.media.start_proxy().await.unwrap();
+        let source = svc
+            .media
+            .flv_source(&original, &proxy, "failed")
+            .unwrap()
+            .unwrap();
+        let client = reqwest::Client::new();
+        let old_segment = s(&source["segments"][0], "url");
+        let mut old_response = client.get(&old_segment).send().await.unwrap();
+        assert_eq!(
+            old_response.chunk().await.unwrap().unwrap(),
+            Bytes::from_static(b"FLVfixture")
+        );
+        let entry = json!({"siteKey":ui.settings.peek()["fixtureBiliKey"],"vodId":"42","lineIndex":0,"epIndex":0});
+        playback.attach("failed", entry.clone()).unwrap();
+        playback
+            .event(
+                &json!({"session":"failed","event":"timeupdate","position":15,"duration":30}),
+                5000,
+            )
+            .unwrap();
+        playback
+            .event(
+                &json!({"session":"failed","event":"error","position":15,"duration":30}),
+                6000,
+            )
+            .unwrap();
+        dom.in_runtime(|| {
+            ui.player_event
+                .set(json!({"session":"","event":"error","errorCategory":"network"}))
+        });
+        dom.render_immediate_to_vec();
+        let id = retry_button(&dom);
+        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+        let event = Event::new(
+            Rc::new(PlatformEventData::new(Box::<SerializedMouseData>::default())) as Rc<dyn Any>,
+            true,
+        );
+        dom.runtime().handle_event("click", event, id);
+        settle(&mut dom, |_| fixture.resolves.load(Ordering::SeqCst) == 2).await;
+        assert!(
+            address(&dom).is_none(),
+            "等待重新解析时不能重新挂载旧 opaque 地址"
+        );
+        assert!(svc.media.flv_source(&original, &proxy, "retry").is_err());
+        tokio::time::timeout(Duration::from_secs(2), fixture.closed.notified())
+            .await
+            .expect("旧 Surface 卸载必须关闭活动上游");
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), old_response.chunk())
+                .await
+                .unwrap()
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            client.get(&old_segment).send().await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+        fixture.release_retry.notify_one();
+        settle(&mut dom, |dom| address(dom).is_some()).await;
+        let retried = address(&dom).unwrap();
+        assert_ne!(retried, original);
+        let source = svc
+            .media
+            .flv_source(&retried, &proxy, "retry")
+            .unwrap()
+            .unwrap();
+        assert_eq!(source["duration"], 30000);
+        assert_eq!(source["segments"][0]["duration"], 10000);
+        assert_eq!(
+            client
+                .get(s(&source["segments"][1], "url"))
+                .send()
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap(),
+            Bytes::from_static(b"FLVsecond")
+        );
+        playback.attach("retry", entry).unwrap();
+        let action = playback
+            .event(
+                &json!({"session":"retry","event":"loadedmetadata","position":0,"duration":30}),
+                7000,
+            )
+            .unwrap()
+            .action
+            .unwrap();
+        assert_eq!(action["seek"], 15.0);
+        let history = svc.store.read("history", json!([])).unwrap();
+        assert_eq!(history[0]["position"].as_f64(), Some(15.0));
+        assert_eq!(history[0]["duration"].as_f64(), Some(30.0));
+        svc.media.release_flv(&retried).unwrap();
+    }
+}
+
+#[component]
+fn PlaybackSubtitles(
+    sources: Vec<Value>,
+    selected: usize,
+    busy: bool,
+    onchoose: EventHandler<usize>,
+) -> Element {
+    let selected = if selected == usize::MAX {
+        "off".to_owned()
+    } else {
+        selected.min(sources.len().saturating_sub(1)).to_string()
+    };
+    let count = sources.len();
+    rsx! { div { class:"player-bar",
+        label { r#for:"source-subtitle", "字幕轨道" }
+        select { id:"source-subtitle",class:"input",aria_label:"字幕轨道",value:selected,disabled:busy,onchange:move |event| {
+            if event.value() == "off" { onchoose.call(usize::MAX); }
+            else if let Ok(index) = event.value().parse::<usize>() && index < count { onchoose.call(index); }
+        },
+            for (index,source) in sources.iter().enumerate() { option { value:"{index}", {s(source,"label")} } }
+            option { value:"off", "关闭字幕" }
+        }
+        if busy { span { class:"field-hint",role:"status", "正在切换字幕…" } }
+    } }
+}
+
+#[component]
+fn PlaybackQuality(
+    variants: Vec<Value>,
+    address: String,
+    #[props(default)] file_selection: bool,
+    busy: bool,
+    onchoose: EventHandler<String>,
+) -> Element {
+    let selected = variants
+        .iter()
+        .position(|variant| s(variant, "url") == address);
+    let selected_value = selected.map_or_else(String::new, |index| index.to_string());
+    let label = if file_selection {
+        "播放文件"
+    } else {
+        "播放清晰度"
+    };
+    let choices = variants.clone();
+    rsx! { div { class:"player-bar",
+        label { r#for:"source-quality", "{label}" }
+        select { id:"source-quality", class:"input", aria_label:label, value:selected_value, disabled:busy, onchange:move |event| {
+            if let Ok(index)=event.value().parse::<usize>()
+                && Some(index)!=selected
+                && let Some(variant)=choices.get(index) { onchoose.call(s(variant,"url")); }
+        },
+            if selected.is_none() { option { value:"", disabled:true, "请选择播放文件" } }
+            for (index,variant) in variants.iter().enumerate() { option { value:"{index}", {s(variant,"name")} } }
+        }
+        if busy { span { class:"field-hint", role:"status", if file_selection { "正在切换文件…" } else { "正在切换清晰度…" } } }
+    } }
+}
+
 #[component]
 fn DanmakuPanel(
     title: String,
     mut danmaku: Signal<Vec<Value>>,
     session: Signal<String>,
+    #[props(default)] source: Value,
 ) -> Element {
     let ui = use_context::<Ui>();
     let mut keyword = use_signal(|| title);
@@ -320,46 +1002,85 @@ fn DanmakuPanel(
     let mut status = use_signal(String::new);
     let mut origin = use_signal(String::new);
     let mut busy = use_signal(|| false);
-    let mut load_revision = use_signal(|| 0u64);
+    let mut automatic_busy = use_signal(|| false);
+    let mut manual_override = use_signal(|| false);
+    let mut automatic_cancel = use_signal(|| None::<CancellationToken>);
     let cancel = use_hook(move || ui.backend().shutdown.child_token());
     let cleanup = cancel.clone();
     use_drop(move || cleanup.cancel());
+    let source = use_memo(use_reactive((&source,), |(source,)| source));
+    let source_cancel = cancel.clone();
     use_effect(move || {
-        let revision = (*load_revision.peek()).wrapping_add(1);
-        load_revision.set(revision);
+        let source = source.read().clone();
+        let enabled = flag(&ui.settings.read()["danmaku"]["enabled"], true);
+        let manual = *manual_override.read();
+        if let Some(cancel) = automatic_cancel.peek().as_ref() {
+            cancel.cancel();
+        }
+        automatic_busy.set(false);
+        if !enabled || manual {
+            return;
+        }
+        let request = match crate::source_danmaku::SourceDanmakuRequest::from_spider(&source) {
+            Ok(Some(request)) => request,
+            Ok(None) => return,
+            Err(error) => {
+                status.set(format!("源弹幕元数据无效：{error:#}"));
+                return;
+            }
+        };
+        let cancel = source_cancel.child_token();
+        automatic_cancel.set(Some(cancel.clone()));
+        automatic_busy.set(true);
+        status.set("正在获取源弹幕…".into());
+        spawn(async move {
+            let result = ui
+                .backend()
+                .source_danmaku
+                .load(request, cancel.clone())
+                .await;
+            if cancel.is_cancelled()
+                || *manual_override.peek()
+                || !flag(&ui.settings.peek()["danmaku"]["enabled"], true)
+            {
+                return;
+            }
+            automatic_busy.set(false);
+            match result {
+                Ok(result) => {
+                    let provider = result.provider.as_deref().unwrap_or("原生数据源");
+                    origin.set(format!("源弹幕：{provider}"));
+                    danmaku.set(result.comments);
+                    status.set("源弹幕已获取，等待播放器加载…".into());
+                }
+                Err(error) => status.set(format!("源弹幕加载失败：{error:#}")),
+            }
+        });
+    });
+    use_effect(move || {
         let current = session.read().clone();
         let items = danmaku.read().clone();
-        let pending_status = status.peek().clone();
         if !current.is_empty() {
-            spawn(async move {
-                let result = document::eval(&format!(
-                    "return await window.__crayonSetDanmaku({},{});",
-                    json!(current),
-                    json!(items)
-                ))
-                .join::<bool>()
-                .await;
-                if *load_revision.peek() != revision
-                    || *session.peek() != current
-                    || *danmaku.peek() != items
-                    || *status.peek() != pending_status
-                {
-                    return;
+            match ui.backend().replace_danmaku(&current, &items) {
+                Ok(()) if !items.is_empty() => {
+                    status.set(format!("已加载{}（{} 条）", origin.peek(), items.len()))
                 }
-                match result {
-                    Ok(true) if !items.is_empty() => {
-                        status.set(format!("已加载{}（{} 条）", origin.peek(), items.len()))
-                    }
-                    Ok(true) if !origin.peek().is_empty() => {
-                        status.set("这个剧集没有可用弹幕".into())
-                    }
-                    Ok(true) if status.peek().as_str() == "正在清空弹幕…" => {
-                        status.set("已清空弹幕".into())
-                    }
-                    Ok(true) => {}
-                    _ => status.set("弹幕加载失败，请重新导入或选择剧集".into()),
+                Ok(()) if !origin.peek().is_empty() => status.set("这个剧集没有可用弹幕".into()),
+                Ok(()) if status.peek().as_str() == "正在清空弹幕…" => {
+                    status.set("已清空弹幕".into())
                 }
-            });
+                Ok(()) => {}
+                Err(error) => status.set(format!("弹幕加载失败：{error:#}")),
+            }
+        }
+    });
+    use_effect(move || {
+        let current = session.read().clone();
+        let options = DanmakuOptions::from_settings(&ui.settings.read()["danmaku"]);
+        if !current.is_empty()
+            && let Err(error) = ui.backend().set_danmaku_options(&current, &options)
+        {
+            status.set(format!("弹幕显示设置失败：{error:#}"));
         }
     });
     let import_cancel = cancel.clone();
@@ -367,6 +1088,7 @@ fn DanmakuPanel(
         if *busy.peek() {
             return;
         }
+        manual_override.set(true);
         busy.set(true);
         let cancel = import_cancel.clone();
         spawn(async move {
@@ -416,6 +1138,7 @@ fn DanmakuPanel(
             status.set("请输入要搜索的作品名".into());
             return;
         }
+        manual_override.set(true);
         let cancel = search_cancel.clone();
         busy.set(true);
         candidates.set(Vec::new());
@@ -442,13 +1165,40 @@ fn DanmakuPanel(
         });
     };
     let enabled = flag(&ui.settings.read()["danmaku"]["enabled"], true);
+    let options = DanmakuOptions::from_settings(&ui.settings.read()["danmaku"]);
+    let opacity = (options.opacity * 100.0).round() as u32;
     rsx! {
         div { class: "danmaku-panel",
             div { class: "section-head",
                 div { class: "section-title", "弹幕" }
                 div { class: "hstack",
                     button { class: "btn btn-sm", disabled: *busy.read(), onclick: import, "导入 XML" }
-                    button { class: "btn btn-sm", disabled: *busy.read() || danmaku.read().is_empty(), onclick: move |_| { danmaku.set(Vec::new()); origin.set(String::new()); status.set(if session.peek().is_empty() { "已清空弹幕" } else { "正在清空弹幕…" }.into()); }, "清空" }
+                    button { class: "btn btn-sm", title: if *automatic_busy.read() { "停止源弹幕自动加载" } else { "清空弹幕" }, disabled: *busy.read() || (danmaku.read().is_empty() && !*automatic_busy.read()), onclick: move |_| { manual_override.set(true); danmaku.set(Vec::new()); origin.set(String::new()); status.set(if session.peek().is_empty() { "已清空弹幕" } else { "正在清空弹幕…" }.into()); }, "清空" }
+                }
+            }
+            div { class: "form-row",
+                div { class: "field",
+                    label { "显示弹幕" }
+                    div { class: "hstack",
+                        Toggle { checked: options.enabled, title: "显示或隐藏弹幕", onchange: move |visible| patch_danmaku_display(ui, "visible", json!(visible)) }
+                        span { class: "fs-13 text-2", if options.enabled { "显示" } else { "隐藏" } }
+                    }
+                }
+                div { class: "field grow",
+                    label { "不透明度 · {opacity}%"
+                        input { r#type: "range", aria_label: "弹幕不透明度", min: "0", max: "100", step: "1", value: "{opacity}", onchange: move |event| {
+                            if let Ok(value) = event.value().parse::<u32>()
+                                && value <= 100 { patch_danmaku_display(ui, "opacity", json!(f64::from(value) / 100.0)); }
+                        } }
+                    }
+                }
+                div { class: "field grow",
+                    label { "字号 · {options.font_size}px"
+                        input { r#type: "range", aria_label: "弹幕字号", min: "12", max: "120", step: "1", value: "{options.font_size}", onchange: move |event| {
+                            if let Ok(value) = event.value().parse::<u32>()
+                                && (12..=120).contains(&value) { patch_danmaku_display(ui, "fontSize", json!(value)); }
+                        } }
+                    }
                 }
             }
             div { class: "hstack",
@@ -467,6 +1217,7 @@ fn DanmakuPanel(
                             let cancel = cancel.clone();
                             rsx! { button { class: "btn btn-sm", disabled: *busy.read() || !enabled, onclick: move |_| {
                                 if *busy.peek() { return; }
+                                manual_override.set(true);
                                 busy.set(true);
                                 episodes.set(Vec::new());
                                 status.set("正在获取作品剧集…".into());
@@ -495,6 +1246,7 @@ fn DanmakuPanel(
                             let cancel = cancel.clone();
                             rsx! { button { class: "chip", disabled: *busy.read() || !enabled, onclick: move |_| {
                                 if *busy.peek() { return; }
+                                manual_override.set(true);
                                 busy.set(true);
                                 status.set("正在获取在线弹幕…".into());
                                 let id = id.clone(); let label = label.clone(); let cancel = cancel.clone();
@@ -513,5 +1265,230 @@ fn DanmakuPanel(
                 }
             }
         }
+    }
+}
+
+fn patch_danmaku_display(ui: Ui, field: &str, value: Value) {
+    let mut settings = ui.settings.peek()["danmaku"].clone();
+    if !settings.is_object() {
+        settings = json!({});
+    }
+    settings[field] = value;
+    ui.patch(json!({"danmaku":settings}));
+}
+
+#[cfg(test)]
+mod source_danmaku_tests {
+    use super::*;
+    use crate::{
+        source_danmaku::{SourceDanmaku, SourceDanmakuOptions},
+        ui::test_support,
+    };
+    use axum::{
+        Router,
+        extract::Query,
+        http::{HeaderMap, StatusCode},
+        response::IntoResponse,
+        routing::get,
+    };
+    use dioxus::core::{AttributeValue, ElementId, Mutation};
+    use std::{
+        any::Any,
+        collections::HashMap,
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
+    use tokio::sync::Notify;
+
+    struct Fixture {
+        base: String,
+        calls: Arc<AtomicUsize>,
+        release: Arc<Notify>,
+        task: tokio::task::JoinHandle<()>,
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+    impl Fixture {
+        async fn new() -> Self {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let release = Arc::new(Notify::new());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}/bili", listener.local_addr().unwrap());
+            let app = Router::new().route("/bili", get({
+                let calls = calls.clone();
+                let release = release.clone();
+                move |Query(query): Query<HashMap<String, String>>, headers: HeaderMap| {
+                    let calls = calls.clone();
+                    let release = release.clone();
+                    async move {
+                        assert!(!headers.contains_key("cookie"));
+                        assert!(!headers.contains_key("authorization"));
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        if query["oid"] == "2" { release.notified().await; }
+                        if query["oid"] == "3" {
+                            return (StatusCode::BAD_GATEWAY, "private-upstream-body").into_response();
+                        }
+                        format!("<i><d p=\"0,1,25,16777215\">弹幕{}</d><d p=\"1,5,25,65535\">顶部</d><d p=\"2,4,25,65535\">底部</d></i>", query["oid"]).into_response()
+                    }
+                }
+            }));
+            let task = tokio::spawn(async move {
+                axum::serve(listener, app).await.unwrap();
+            });
+            Self {
+                base,
+                calls,
+                release,
+                task,
+            }
+        }
+        fn build(&self, oid: u64, enabled: bool) -> (tempfile::TempDir, VirtualDom, Ui, Titles) {
+            let source = json!({"danmaku":format!("{}?oid={oid}", self.base)});
+            let (folder, dom, ui, mutations) = test_support::build_with_services(
+                harness,
+                |store| {
+                    store
+                        .save_settings(
+                            &json!({"fixtureSource":source,"danmaku":{"enabled":enabled}}),
+                        )
+                        .unwrap();
+                },
+                |services| {
+                    let mut options = SourceDanmakuOptions::default();
+                    options.endpoints.bilibili = url::Url::parse(&self.base).unwrap();
+                    services.source_danmaku = SourceDanmaku::with_options(options).unwrap();
+                },
+            );
+            let mut titles = Titles::default();
+            titles.record(mutations);
+            (folder, dom, ui, titles)
+        }
+    }
+    fn harness() -> Element {
+        let ui = test_support::provide_ui();
+        let session = use_signal(String::new);
+        rsx! { DanmakuPanel { title: "测试影片", danmaku:ui.results, session, source:ui.settings.read()["fixtureSource"].clone() } }
+    }
+    #[derive(Default)]
+    struct Titles(HashMap<String, ElementId>);
+    impl Titles {
+        fn record(&mut self, mutations: dioxus::core::Mutations) {
+            for mutation in mutations.edits {
+                if let Mutation::SetAttribute {
+                    name: "title",
+                    value: AttributeValue::Text(title),
+                    id,
+                    ..
+                } = mutation
+                {
+                    self.0.insert(title, id);
+                }
+            }
+        }
+        fn click(&self, dom: &VirtualDom, title: &str) {
+            dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+            let id = *self
+                .0
+                .get(title)
+                .unwrap_or_else(|| panic!("找不到按钮 {title}"));
+            let event = Event::new(
+                Rc::new(PlatformEventData::new(Box::<SerializedMouseData>::default()))
+                    as Rc<dyn Any>,
+                true,
+            );
+            dom.runtime().handle_event("click", event, id);
+        }
+    }
+    async fn settle(dom: &mut VirtualDom, titles: &mut Titles, ready: impl Fn() -> bool) {
+        for _ in 0..100 {
+            titles.record(dom.render_immediate_to_vec());
+            if ready() {
+                return;
+            }
+            let _ = tokio::time::timeout(Duration::from_millis(10), dom.wait_for_work()).await;
+        }
+        panic!("界面未完成异步工作：{}", test_support::rendered(dom).text);
+    }
+    #[tokio::test]
+    async fn native_bili_metadata_loads_three_modes_without_a_manual_search() {
+        let fixture = Fixture::new().await;
+        let (_folder, mut dom, ui, mut titles) = fixture.build(1, true);
+        settle(&mut dom, &mut titles, || ui.results.peek().len() == 3).await;
+        assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(ui.results.peek()[0]["text"], "弹幕1");
+        assert_eq!(
+            ui.results
+                .peek()
+                .iter()
+                .map(|v| v["mode"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+        assert!(test_support::rendered(&dom).text.contains("源弹幕已获取"));
+    }
+    #[tokio::test]
+    async fn clearing_during_source_loading_cancels_and_rejects_the_late_result() {
+        let fixture = Fixture::new().await;
+        let (_folder, mut dom, ui, mut titles) = fixture.build(2, true);
+        settle(&mut dom, &mut titles, || {
+            fixture.calls.load(Ordering::SeqCst) == 1
+        })
+        .await;
+        titles.click(&dom, "停止源弹幕自动加载");
+        titles.record(dom.render_immediate_to_vec());
+        fixture.release.notify_one();
+        for _ in 0..8 {
+            let _ = tokio::time::timeout(Duration::from_millis(10), dom.wait_for_work()).await;
+            titles.record(dom.render_immediate_to_vec());
+        }
+        assert!(ui.results.peek().is_empty());
+        assert!(test_support::rendered(&dom).text.contains("已清空弹幕"));
+    }
+    #[tokio::test]
+    async fn changed_source_rejects_old_comments_and_disabled_online_never_requests() {
+        let fixture = Fixture::new().await;
+        let (_folder, mut dom, mut ui, mut titles) = fixture.build(2, true);
+        settle(&mut dom, &mut titles, || {
+            fixture.calls.load(Ordering::SeqCst) == 1
+        })
+        .await;
+        dom.in_runtime(|| {
+            ui.settings.write()["fixtureSource"] =
+                json!({"danmaku":format!("{}?oid=1", fixture.base)})
+        });
+        settle(&mut dom, &mut titles, || ui.results.peek().len() == 3).await;
+        fixture.release.notify_one();
+        for _ in 0..8 {
+            let _ = tokio::time::timeout(Duration::from_millis(10), dom.wait_for_work()).await;
+            titles.record(dom.render_immediate_to_vec());
+        }
+        assert_eq!(ui.results.peek()[0]["text"], "弹幕1");
+        let (_folder2, mut disabled, ui2, mut titles2) = fixture.build(1, false);
+        for _ in 0..8 {
+            let _ = tokio::time::timeout(Duration::from_millis(10), disabled.wait_for_work()).await;
+            titles2.record(disabled.render_immediate_to_vec());
+        }
+        assert!(ui2.results.peek().is_empty());
+        assert_eq!(fixture.calls.load(Ordering::SeqCst), 2);
+    }
+    #[tokio::test]
+    async fn source_error_is_visible_without_disclosing_upstream_body() {
+        let fixture = Fixture::new().await;
+        let (_folder, mut dom, ui, mut titles) = fixture.build(3, true);
+        settle(&mut dom, &mut titles, || {
+            fixture.calls.load(Ordering::SeqCst) == 1
+        })
+        .await;
+        for _ in 0..8 {
+            let _ = tokio::time::timeout(Duration::from_millis(10), dom.wait_for_work()).await;
+            titles.record(dom.render_immediate_to_vec());
+        }
+        let text = test_support::rendered(&dom).text;
+        assert!(text.contains("源弹幕加载失败"), "{text}");
+        assert!(!text.contains("private-upstream-body"));
+        assert!(ui.results.peek().is_empty());
     }
 }

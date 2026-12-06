@@ -1,7 +1,7 @@
 use axum::{
     Router,
     body::Body,
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -186,6 +186,108 @@ async fn inspect_handles_extensionless_redirects_without_leaking_private_headers
     for secret in ["private-fixture", "Bearer fixture", "session=fixture"] {
         assert!(!report.to_string().contains(secret));
     }
+}
+
+#[tokio::test]
+async fn native_parse_zero_media_resolves_and_proxies_opaque_cross_origin_redirects() {
+    let destination_hits = Arc::new(AtomicUsize::new(0));
+    let seen = destination_hits.clone();
+    let bytes = b"\0\0\0\x18ftypisom\0\0\0\0isommp42";
+    let destination = Server::new(Router::new().route(
+        "/signed",
+        get(move |uri: Uri, headers: HeaderMap| {
+            let seen = seen.clone();
+            async move {
+                seen.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(uri.query(), Some("token=private-fixture"));
+                assert!(headers.get("authorization").is_none());
+                assert!(headers.get("cookie").is_none());
+                (
+                    [("content-type", "application/octet-stream")],
+                    bytes.to_vec(),
+                )
+            }
+        }),
+    ))
+    .await;
+    let target = format!("{}/signed?token=private-fixture", destination.address);
+    let redirect_target = target.clone();
+    let source_hits = Arc::new(AtomicUsize::new(0));
+    let seen = source_hits.clone();
+    let source = Server::new(Router::new().route(
+        "/redirect",
+        get(move |headers: HeaderMap| {
+            let seen = seen.clone();
+            let target = redirect_target.clone();
+            async move {
+                seen.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(headers["authorization"], "Bearer fixture");
+                assert_eq!(headers["cookie"], "session=fixture");
+                axum::response::Redirect::temporary(&target)
+            }
+        }),
+    ))
+    .await;
+    let folder = tempfile::tempdir().unwrap();
+    let media = media(Arc::new(Store::open(folder.path()).unwrap()));
+    let site = media
+        .catalogue
+        .sources
+        .add_local(&json!({"api":"csp_Push"}))
+        .unwrap();
+    assert_eq!(site["spiderClass"], "com.github.catvod.spider.Push");
+    assert!(crayon_core::spider::native_supported(&site));
+    let key = site["key"].as_str().unwrap();
+    let address = format!("{}/redirect", source.address);
+    let cancel = CancellationToken::new();
+    let payload = media
+        .catalogue
+        .spider
+        .call(
+            &site,
+            "player",
+            json!({"id":address,"flag":"直连"}),
+            5.0,
+            &cancel,
+        )
+        .await
+        .unwrap();
+    assert_eq!(payload["parse"], 0);
+    assert_eq!(payload["url"], address);
+    let result = media
+        .resolve(
+            &crayon_core::spider::make_url(key, "直连", &address),
+            &json!({"siteKey":key}),
+            &cancel,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["url"], address);
+    assert_eq!(result["parseName"], "Spider");
+    assert_eq!(source_hits.load(Ordering::SeqCst), 0);
+    assert_eq!(destination_hits.load(Ordering::SeqCst), 0);
+
+    media.register(
+        &address,
+        &json!({"Authorization":"Bearer fixture","Cookie":"session=fixture"}),
+    );
+    let proxy = media.start_proxy().await.unwrap();
+    let response = reqwest::get(proxy.url(result["url"].as_str().unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/octet-stream"
+    );
+    assert_eq!(
+        response.headers()["x-crayon-media-url"],
+        crayon_core::spider::encode(&target)
+    );
+    assert_eq!(response.bytes().await.unwrap().as_ref(), bytes);
+    assert_eq!(source_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(destination_hits.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

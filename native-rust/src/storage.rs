@@ -3,8 +3,9 @@ use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
+    net::SocketAddrV4,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
 };
@@ -25,6 +26,38 @@ fn valid_super_resolution(value: &Value) -> bool {
         value.as_str(),
         Some("auto" | "off" | "low" | "balanced" | "high")
     )
+}
+
+pub fn ed2k_servers(value: &Value) -> Result<Vec<SocketAddrV4>> {
+    let entries = value.as_array().context("eD2k 服务节点必须是数组")?;
+    if entries.len() > 4 {
+        bail!("eD2k 服务节点最多 4 个");
+    }
+    let mut seen = HashSet::new();
+    let mut servers = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.iter().enumerate() {
+        let raw = entry
+            .as_str()
+            .with_context(|| format!("第 {} 个 eD2k 服务节点必须是字符串", index + 1))?;
+        if raw.is_empty() || raw.len() > 21 || raw.chars().any(char::is_whitespace) {
+            bail!("第 {} 个 eD2k 服务节点须为无空格的 IPv4:端口", index + 1);
+        }
+        let server: SocketAddrV4 = raw
+            .parse()
+            .with_context(|| format!("第 {} 个 eD2k 服务节点须为 IPv4:端口", index + 1))?;
+        if server.port() == 0
+            || server.ip().is_unspecified()
+            || server.ip().is_multicast()
+            || server.ip().is_broadcast()
+        {
+            bail!("第 {} 个 eD2k 服务节点的地址或端口不可用", index + 1);
+        }
+        if !seen.insert(server) {
+            bail!("第 {} 个 eD2k 服务节点重复", index + 1);
+        }
+        servers.push(server);
+    }
+    Ok(servers)
 }
 
 impl Store {
@@ -117,6 +150,21 @@ impl Store {
         self.load(&mut cache, name, fallback)
     }
 
+    /// The operation shares the write lock and must not reenter this store.
+    pub(crate) fn inspect<T>(
+        &self,
+        name: &str,
+        fallback: Value,
+        operation: impl FnOnce(&Value) -> Result<T>,
+    ) -> Result<T> {
+        let mut cache = self
+            .cache
+            .lock()
+            .map_err(|_| anyhow::anyhow!("数据锁异常"))?;
+        let value = self.load(&mut cache, name, fallback)?;
+        operation(&value)
+    }
+
     pub fn write(&self, name: &str, value: &Value) -> Result<()> {
         let mut cache = self
             .cache
@@ -180,7 +228,7 @@ impl Store {
     }
 
     pub fn settings(&self) -> Result<Value> {
-        let mut defaults = json!({"concurrency":8,"timeout":20,"userAgent":crate::http::DEFAULT_UA,"accent":"#2563EB","density":"compact","sidebarCollapsed":false,"filterCommentary":true,"superResolution":"auto","danmaku":{"enabled":true,"baseUrl":""},"externalPlayer":{"command":"","args":["{url}"],"prefer":["PotPlayer","mpv","VLC"]},"window":{"width":1440,"height":900},"ai":{"apiKey":"","model":"deepseek-flash","baseUrl":""}});
+        let mut defaults = json!({"concurrency":8,"timeout":20,"userAgent":crate::http::DEFAULT_UA,"accent":"#2563EB","density":"compact","sidebarCollapsed":false,"filterCommentary":true,"superResolution":"auto","ed2kServers":[],"danmaku":{"enabled":true,"baseUrl":""},"window":{"width":1440,"height":900},"ai":{"apiKey":"","model":"deepseek-flash","baseUrl":""}});
         merge(&mut defaults, &self.read("settings", json!({}))?);
         if !valid_super_resolution(&defaults["superResolution"]) {
             defaults["superResolution"] = json!("auto");
@@ -196,6 +244,9 @@ impl Store {
             && !valid_super_resolution(mode)
         {
             bail!("超分档位无效");
+        }
+        if let Some(servers) = patch.get("ed2kServers") {
+            ed2k_servers(servers)?;
         }
         self.update("settings", json!({}), |next| {
             merge(next, patch);

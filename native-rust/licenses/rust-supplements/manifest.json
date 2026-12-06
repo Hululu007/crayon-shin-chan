@@ -1,0 +1,1030 @@
+{
+  "schemaVersion": 1,
+  "packages": [
+    {
+      "name": "alloc-stdlib",
+      "version": "0.3.0",
+      "license": "BSD-3-Clause",
+      "repository": "https://github.com/dropbox/rust-alloc-no-stdlib",
+      "crateChecksum": "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1",
+      "vcsCommit": "0a81fd6928ea3b33c8cd484aa4575d50ffb98012",
+      "files": [
+        {
+          "path": "files/dropbox--rust-alloc-no-stdlib/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE",
+          "source": "https://raw.githubusercontent.com/dropbox/rust-alloc-no-stdlib/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE",
+          "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
+        }
+      ]
+    },
+    {
+      "name": "assert_cfg",
+      "version": "0.1.0",
+      "license": "Zlib",
+      "repository": "https://github.com/rodrimati1992/assert_cfg/",
+      "crateChecksum": "04e2651f366b7ee3f97729fded1441539b49d5f39eeb05b842689e11e84501b2",
+      "vcsCommit": "4799cdc4e5e1a94ef6bdb24d8c5e7a71c72e2601",
+      "files": [
+        {
+          "path": "files/rodrimati1992--assert_cfg/4799cdc4e5e1a94ef6bdb24d8c5e7a71c72e2601/LICENSE-ZLIB.md",
+          "source": "https://raw.githubusercontent.com/rodrimati1992/assert_cfg/4799cdc4e5e1a94ef6bdb24d8c5e7a71c72e2601/LICENSE-ZLIB.md",
+          "sha256": "34367cb2e0f408f275b2ac0f250b968c615ad37bf6674df4eb51bfc9a29cc513"
+        }
+      ]
+    },
+    {
+      "name": "convert_case",
+      "version": "0.4.0",
+      "license": "MIT",
+      "repository": "https://github.com/rutrum/convert-case",
+      "crateChecksum": "6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e",
+      "vcsCommit": "300d9eef9e8c970e15f324afbc3df8b6a4ebbf71",
+      "files": [
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/MIT.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+        }
+      ]
+    },
+    {
+      "name": "dioxus",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "9320593eda4f01858f046698b42441603d2af5fcb62a6c1f9046a0c2eebd6d9b",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-asset-resolver",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "84235ff0e272f15d4537603cdd50df6d45d50e51bb96326dbc0bdfd01d825226",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-cli-config",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "322d10f47effebd85ee0662a2cb083ff920d40dd6295a4afd8cfa4f9bc2e05c6",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-config-macro",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "9f3a906c8219e94fa48189a793c760a4e3193cbb7791f799e9d37633fe41161d",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-config-macros",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "20de015bc89c20f4ffc7b4f849943420308365fa66f991250b5c075261990a21",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-core",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "1b232228ada232c0adc151e41ebd9ef70cc04683db097fa0dc6015979fa01722",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-core-macro",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "6256a68462222f0600f5fd7d9542cbd9f299bc19355d900f7827dd3fc9e09fdb",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-core-types",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "96007ed6cbad951dfed82d83c581aabd95bc591f351f5666d454ddbe7845b324",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-devtools",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "434cebb282b3f820a341582ebfd37dab907d5a25c3eeafd87802468afcd2a959",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-devtools-types",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "dfd6f3475e38c93be245a664a9ce11679a8f2b99832620705cf7837f42aa39ce",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-document",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "2f6fadd5c6d886b48b762820abae1a08142a2159f8a1136c0466b4b4ed9f547e",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-history",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "2404b77d4441e694a5e93afb5c9a729efb26a3f6920f769cfe6cfedf5c7ac210",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-hooks",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "9d3807a1bc039299cd37ad85f1c56ae7088210e8a38e3e877f01034d68c15fbb",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-html",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "40b9a85679c4dfd8699407a9ad5041a6a4fe6be0ee386353951cd03b57a12030",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-html-internal-macro",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "500282dad5b62e91f93e127cbf41c587bf1c457d52514a75f3ff2a55fd0ea9f6",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-interpreter-js",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "faa22cc3431e7efdbae28069542a1763c977d5edbe4d4fbfb0b7667b9c9966e9",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-rsx",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "aea662c9e13a91279d8acbc0d02a80430c7081704c20e8c791e4c4a151268596",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-signals",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "95d85e36fcaf7abdc986836801bf248776da7d5961f5fac65fdbf5ed491afb4f",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-ssr",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "4544ecf908962909de403bfdf94f771b036e9e1857e371cd3279841a15a892e6",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-stores",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "15eaa9f2ccc5ce962d056515e61345c846a54b13a2b880cf7e8ac93faa53a178",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-stores-macro",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "a13bd8a693d7042544fa3ac79698a08783bbc698d1ed257e88c5d4059e9ac476",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "dioxus-web",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "481093233d789c5ffbdde66e7970e803b01a199a7ab0c0f8ef84c65d30b7384f",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "fxhash",
+      "version": "0.2.1",
+      "license": "Apache-2.0/MIT",
+      "repository": "https://github.com/cbreeden/fxhash",
+      "crateChecksum": "c31b6d751ae2c7f11320402d34e41349dd1016f8d5d45e48c4312bc8625af50c",
+      "vcsCommit": null,
+      "files": [
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+        }
+      ]
+    },
+    {
+      "name": "generational-box",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "b8b2dc9b873cd1a8adb80aa5dcef9a8205f781a8a313d5ffb867248cb3bcb764",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "governor",
+      "version": "0.10.4",
+      "license": "MIT",
+      "repository": "https://github.com/boinkor-net/governor.git",
+      "crateChecksum": "9efcab3c1958580ff1f25a2a41be1668f7603d849bb63af523b208a3cc1223b8",
+      "vcsCommit": "9f3a79dd47dd32acd589c562b8d4fefe99b93372",
+      "files": [
+        {
+          "path": "files/boinkor-net--governor/9f3a79dd47dd32acd589c562b8d4fefe99b93372/LICENSE",
+          "source": "https://raw.githubusercontent.com/boinkor-net/governor/9f3a79dd47dd32acd589c562b8d4fefe99b93372/LICENSE",
+          "sha256": "2248fdedb215c73b6431d4c0419c6476c0aa19621fa94041aa7c5a3ce952e5cc"
+        }
+      ]
+    },
+    {
+      "name": "lazy-js-bundle",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/",
+      "crateChecksum": "51cdaa5abc885e2d606e6985281ace220778bde190be20aab1ec2346ed8bd1fa",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "librqbit-bencode",
+      "version": "3.1.0",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/ikatson/rqbit",
+      "crateChecksum": "606dff526ba81e3eca33e2bb28b53afa2bc0b2c41d252333fa44e6c11abb37da",
+      "vcsCommit": "559fca8552f64099b39c9284c52fd4d3d9a9169f",
+      "files": [
+        {
+          "path": "files/ikatson--rqbit/559fca8552f64099b39c9284c52fd4d3d9a9169f/LICENSE",
+          "source": "https://raw.githubusercontent.com/ikatson/rqbit/559fca8552f64099b39c9284c52fd4d3d9a9169f/LICENSE",
+          "sha256": "f84f106e9d2fbf8759fe7aabceb6c51a0d2b0ad2a52f3e33b5c9fada06178c92"
+        },
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+        }
+      ]
+    },
+    {
+      "name": "librqbit-buffers",
+      "version": "4.2.0",
+      "license": "Apache-2.0",
+      "repository": null,
+      "crateChecksum": "d78c78b907d6171a7191c162b2b60db46d254ebde6a95282b77372af556c1463",
+      "vcsCommit": "8552916399e290613b27eb4c7914638516a89de1",
+      "files": [
+        {
+          "path": "files/ikatson--rqbit/8552916399e290613b27eb4c7914638516a89de1/LICENSE",
+          "source": "https://raw.githubusercontent.com/ikatson/rqbit/8552916399e290613b27eb4c7914638516a89de1/LICENSE",
+          "sha256": "f84f106e9d2fbf8759fe7aabceb6c51a0d2b0ad2a52f3e33b5c9fada06178c92"
+        },
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+        }
+      ]
+    },
+    {
+      "name": "librqbit-clone-to-owned",
+      "version": "3.0.1",
+      "license": "Apache-2.0",
+      "repository": null,
+      "crateChecksum": "cbd1e66d773ba9c475ff89286dc1d6f9d167cbb898603797467dd0ea6844c445",
+      "vcsCommit": "559fca8552f64099b39c9284c52fd4d3d9a9169f",
+      "files": [
+        {
+          "path": "files/ikatson--rqbit/559fca8552f64099b39c9284c52fd4d3d9a9169f/LICENSE",
+          "source": "https://raw.githubusercontent.com/ikatson/rqbit/559fca8552f64099b39c9284c52fd4d3d9a9169f/LICENSE",
+          "sha256": "f84f106e9d2fbf8759fe7aabceb6c51a0d2b0ad2a52f3e33b5c9fada06178c92"
+        },
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+        }
+      ]
+    },
+    {
+      "name": "librqbit-core",
+      "version": "5.0.0",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/ikatson/rqbit",
+      "crateChecksum": "55a02cc6fce6743ad38661ccd6fafc6cf1ae5e0106a9922836b0524dbe752378",
+      "vcsCommit": "559fca8552f64099b39c9284c52fd4d3d9a9169f",
+      "files": [
+        {
+          "path": "files/ikatson--rqbit/559fca8552f64099b39c9284c52fd4d3d9a9169f/LICENSE",
+          "source": "https://raw.githubusercontent.com/ikatson/rqbit/559fca8552f64099b39c9284c52fd4d3d9a9169f/LICENSE",
+          "sha256": "f84f106e9d2fbf8759fe7aabceb6c51a0d2b0ad2a52f3e33b5c9fada06178c92"
+        },
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+        }
+      ]
+    },
+    {
+      "name": "librqbit-dht",
+      "version": "5.3.1",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/ikatson/rqbit",
+      "crateChecksum": "c7cc129194337771a86b0399956c4d9bf1cd97c5f24d14a50be38e170f76a54b",
+      "vcsCommit": "00b97485160ff5b5aa2b379ea0815d568ec665f0",
+      "files": [
+        {
+          "path": "files/ikatson--rqbit/00b97485160ff5b5aa2b379ea0815d568ec665f0/LICENSE",
+          "source": "https://raw.githubusercontent.com/ikatson/rqbit/00b97485160ff5b5aa2b379ea0815d568ec665f0/LICENSE",
+          "sha256": "f84f106e9d2fbf8759fe7aabceb6c51a0d2b0ad2a52f3e33b5c9fada06178c92"
+        },
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+        }
+      ]
+    },
+    {
+      "name": "librqbit-peer-protocol",
+      "version": "4.3.0",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/ikatson/rqbit",
+      "crateChecksum": "a73129497b500505f33d1dc0426319b6a6a208f13fdfaae56224ab8c2346a773",
+      "vcsCommit": "559fca8552f64099b39c9284c52fd4d3d9a9169f",
+      "files": [
+        {
+          "path": "files/ikatson--rqbit/559fca8552f64099b39c9284c52fd4d3d9a9169f/LICENSE",
+          "source": "https://raw.githubusercontent.com/ikatson/rqbit/559fca8552f64099b39c9284c52fd4d3d9a9169f/LICENSE",
+          "sha256": "f84f106e9d2fbf8759fe7aabceb6c51a0d2b0ad2a52f3e33b5c9fada06178c92"
+        },
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+        }
+      ]
+    },
+    {
+      "name": "librqbit-sha1-wrapper",
+      "version": "4.1.0",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/ikatson/rqbit",
+      "crateChecksum": "79373a02db73159e4de7ca5d27b6eeae2d540df66c6801db2b01c5513d087524",
+      "vcsCommit": "8552916399e290613b27eb4c7914638516a89de1",
+      "files": [
+        {
+          "path": "files/ikatson--rqbit/8552916399e290613b27eb4c7914638516a89de1/LICENSE",
+          "source": "https://raw.githubusercontent.com/ikatson/rqbit/8552916399e290613b27eb4c7914638516a89de1/LICENSE",
+          "sha256": "f84f106e9d2fbf8759fe7aabceb6c51a0d2b0ad2a52f3e33b5c9fada06178c92"
+        },
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+        }
+      ]
+    },
+    {
+      "name": "librqbit-tracker-comms",
+      "version": "3.0.0",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/ikatson/rqbit",
+      "crateChecksum": "08204944c5be677a5de8e1230e0249fce5c14abef23048e26452c6fb03f1b260",
+      "vcsCommit": "559fca8552f64099b39c9284c52fd4d3d9a9169f",
+      "files": [
+        {
+          "path": "files/ikatson--rqbit/559fca8552f64099b39c9284c52fd4d3d9a9169f/LICENSE",
+          "source": "https://raw.githubusercontent.com/ikatson/rqbit/559fca8552f64099b39c9284c52fd4d3d9a9169f/LICENSE",
+          "sha256": "f84f106e9d2fbf8759fe7aabceb6c51a0d2b0ad2a52f3e33b5c9fada06178c92"
+        },
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+        }
+      ]
+    },
+    {
+      "name": "librqbit-upnp",
+      "version": "1.0.0",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/ikatson/rqbit",
+      "crateChecksum": "545aad6124c97201055983137e12a19f34acad565120c3cd30596cbd72e8fa86",
+      "vcsCommit": "8552916399e290613b27eb4c7914638516a89de1",
+      "files": [
+        {
+          "path": "files/ikatson--rqbit/8552916399e290613b27eb4c7914638516a89de1/LICENSE",
+          "source": "https://raw.githubusercontent.com/ikatson/rqbit/8552916399e290613b27eb4c7914638516a89de1/LICENSE",
+          "sha256": "f84f106e9d2fbf8759fe7aabceb6c51a0d2b0ad2a52f3e33b5c9fada06178c92"
+        },
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+        }
+      ]
+    },
+    {
+      "name": "mac",
+      "version": "0.1.1",
+      "license": "MIT/Apache-2.0",
+      "repository": "https://github.com/reem/rust-mac.git",
+      "crateChecksum": "c41e0c4fef86961ac6d6f8a82609f55f31b05e4fce149ac5710e439df7619ba4",
+      "vcsCommit": null,
+      "files": [
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+        }
+      ]
+    },
+    {
+      "name": "match_token",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/servo/html5ever",
+      "crateChecksum": "88a9689d8d44bf9964484516275f5cd4c9b59457a6940c1d5d0ecbb94510a36b",
+      "vcsCommit": "0e4e125b8672abad4ff14d1e0043d3be9305af6a",
+      "files": [
+        {
+          "path": "files/servo--html5ever/0e4e125b8672abad4ff14d1e0043d3be9305af6a/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/servo/html5ever/0e4e125b8672abad4ff14d1e0043d3be9305af6a/LICENSE-MIT",
+          "sha256": "86dd7f026f916daf7511e39951ad8ea8cf55a8db67ae64060dacf829761c18f3"
+        },
+        {
+          "path": "files/servo--html5ever/0e4e125b8672abad4ff14d1e0043d3be9305af6a/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/servo/html5ever/0e4e125b8672abad4ff14d1e0043d3be9305af6a/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "path": "files/servo--html5ever/0e4e125b8672abad4ff14d1e0043d3be9305af6a/COPYRIGHT",
+          "source": "https://raw.githubusercontent.com/servo/html5ever/0e4e125b8672abad4ff14d1e0043d3be9305af6a/COPYRIGHT",
+          "sha256": "c6b91503fc0a9852e688b56eef715dba9a1ab4b074e86875af2471ce0163b2e5"
+        }
+      ]
+    },
+    {
+      "name": "profiling",
+      "version": "1.0.18",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/aclysma/profiling",
+      "crateChecksum": "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5",
+      "vcsCommit": "8271551172eb6fa4cba47369aedd93790c623df9",
+      "files": [
+        {
+          "path": "files/aclysma--profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
+          "sha256": "e64891b51361725890d69bafa508ad013bc92aeef99054caecb6f5ce5f7dfd51"
+        },
+        {
+          "path": "files/aclysma--profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-APACHE",
+          "sha256": "6ee32466aaa724095c99d108c8e549fb9e2bd2c5d81708afb1cd373b3177f7d2"
+        }
+      ]
+    },
+    {
+      "name": "profiling-procmacros",
+      "version": "1.0.18",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/aclysma/profiling",
+      "crateChecksum": "4488a4a36b9a4ba6b9334a32a39971f77c1436ec82c38707bce707699cc3bbcb",
+      "vcsCommit": "8271551172eb6fa4cba47369aedd93790c623df9",
+      "files": [
+        {
+          "path": "files/aclysma--profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
+          "sha256": "e64891b51361725890d69bafa508ad013bc92aeef99054caecb6f5ce5f7dfd51"
+        },
+        {
+          "path": "files/aclysma--profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-APACHE",
+          "sha256": "6ee32466aaa724095c99d108c8e549fb9e2bd2c5d81708afb1cd373b3177f7d2"
+        }
+      ]
+    },
+    {
+      "name": "selectors",
+      "version": "0.26.0",
+      "license": "MPL-2.0",
+      "repository": "https://github.com/servo/stylo",
+      "crateChecksum": "fd568a4c9bb598e291a08244a5c1f5a8a6650bee243b5b0f8dbb3d9cc1d87fe8",
+      "vcsCommit": "b73c5190f14cc570952b880432f65e3e7d7a31b6",
+      "files": [
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/MPL-2.0.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/MPL-2.0.txt",
+          "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
+        }
+      ]
+    },
+    {
+      "name": "simd_helpers",
+      "version": "0.1.0",
+      "license": "MIT",
+      "repository": "https://github.com/lu-zero/simd_helpers",
+      "crateChecksum": "95890f873bec569a0362c235787f3aca6e1e887302ba4840839bcc6459c42da6",
+      "vcsCommit": "ca1a2f84aa386d758e98f8a609d990263932fb85",
+      "files": [
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/MIT.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+        }
+      ]
+    },
+    {
+      "name": "sledgehammer_bindgen",
+      "version": "0.6.0",
+      "license": "MIT",
+      "repository": "https://github.com/demonthos/sledgehammer_bindgen/",
+      "crateChecksum": "49e83e178d176459c92bc129cfd0958afac3ced925471b889b3a75546cfc4133",
+      "vcsCommit": "28482ad209bcc6f203655cfe901a12ea7559a057",
+      "files": [
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/MIT.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+        }
+      ]
+    },
+    {
+      "name": "sledgehammer_bindgen_macro",
+      "version": "0.6.5",
+      "license": "MIT",
+      "repository": "https://github.com/demonthos/sledgehammer_bindgen/",
+      "crateChecksum": "bb251b407f50028476a600541542b605bb864d35d9ee1de4f6cab45d88475e6d",
+      "vcsCommit": "24919e24cb23980bdd4cdc7c4278a4ba285ec1c9",
+      "files": [
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/MIT.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+        }
+      ]
+    },
+    {
+      "name": "sledgehammer_utils",
+      "version": "0.3.1",
+      "license": "MIT",
+      "repository": "https://github.com/demonthos/sledgehammer_utils/",
+      "crateChecksum": "debdd4b83524961983cea3c55383b3910fd2f24fd13a188f5b091d2d504a61ae",
+      "vcsCommit": "0697185d71299f0558063807e1647330f7052e03",
+      "files": [
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/MIT.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/MIT.txt",
+          "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+        }
+      ]
+    },
+    {
+      "name": "subsecond",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/tree/main/packages/subsecond",
+      "crateChecksum": "d350d5788fa94d560d92269266a50efc77b036bfca6675e420b64df7b3211f37",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "subsecond-types",
+      "version": "0.7.10",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/DioxusLabs/dioxus/tree/main/packages/subsecond",
+      "crateChecksum": "dcf32d66269b5fbb8558334e8d22b657b2f7af0dd2ef56c231541099a862e464",
+      "vcsCommit": "57d6794ad60b949e5bd8aa282f6f8c3dc97a365e",
+      "files": [
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        },
+        {
+          "path": "files/DioxusLabs--dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "source": "https://raw.githubusercontent.com/DioxusLabs/dioxus/57d6794ad60b949e5bd8aa282f6f8c3dc97a365e/LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+        }
+      ]
+    },
+    {
+      "name": "warnings",
+      "version": "0.2.1",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/dioxuslabs/warnings",
+      "crateChecksum": "64f68998838dab65727c9b30465595c6f7c953313559371ca8bf31759b3680ad",
+      "vcsCommit": "1d6e17f37f1965d4f6cfd48ce6c30c64b6c60946",
+      "files": [
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+        }
+      ]
+    },
+    {
+      "name": "warnings-macro",
+      "version": "0.2.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/dioxuslabs/warnings",
+      "crateChecksum": "59195a1db0e95b920366d949ba5e0d3fc0e70b67c09be15ce5abb790106b0571",
+      "vcsCommit": "abd3da02764631f1179a3a0a5d79189e62cb64e5",
+      "files": [
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+        }
+      ]
+    },
+    {
+      "name": "webview2-com",
+      "version": "0.38.2",
+      "license": "MIT",
+      "repository": "https://github.com/wravery/webview2-rs",
+      "crateChecksum": "7130243a7a5b33c54a444e54842e6a9e133de08b5ad7b5861cd8ed9a6a5bc96a",
+      "vcsCommit": "b74dc5e2b394044bea5191052868ce7a106c202c",
+      "files": [
+        {
+          "path": "files/wravery--webview2-rs/b74dc5e2b394044bea5191052868ce7a106c202c/LICENSE",
+          "source": "https://raw.githubusercontent.com/wravery/webview2-rs/b74dc5e2b394044bea5191052868ce7a106c202c/LICENSE",
+          "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
+        }
+      ]
+    },
+    {
+      "name": "webview2-com-macros",
+      "version": "0.8.1",
+      "license": "MIT",
+      "repository": "https://github.com/wravery/webview2-rs",
+      "crateChecksum": "67a921c1b6914c367b2b823cd4cde6f96beec77d30a939c8199bb377cf9b9b54",
+      "vcsCommit": "dffa41a8a46d3f5565eefbff2de57d38d399f158",
+      "files": [
+        {
+          "path": "files/wravery--webview2-rs/dffa41a8a46d3f5565eefbff2de57d38d399f158/LICENSE",
+          "source": "https://raw.githubusercontent.com/wravery/webview2-rs/dffa41a8a46d3f5565eefbff2de57d38d399f158/LICENSE",
+          "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
+        }
+      ]
+    },
+    {
+      "name": "webview2-com-sys",
+      "version": "0.38.2",
+      "license": "MIT",
+      "repository": "https://github.com/wravery/webview2-rs",
+      "crateChecksum": "381336cfffd772377d291702245447a5251a2ffa5bad679c99e61bc48bacbf9c",
+      "vcsCommit": "b74dc5e2b394044bea5191052868ce7a106c202c",
+      "files": [
+        {
+          "path": "files/wravery--webview2-rs/b74dc5e2b394044bea5191052868ce7a106c202c/LICENSE",
+          "source": "https://raw.githubusercontent.com/wravery/webview2-rs/b74dc5e2b394044bea5191052868ce7a106c202c/LICENSE",
+          "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
+        }
+      ]
+    },
+    {
+      "name": "zune-inflate",
+      "version": "0.2.54",
+      "license": "MIT OR Apache-2.0 OR Zlib",
+      "repository": null,
+      "crateChecksum": "73ab332fe2f6680068f3582b16a24f90ad7096d5d39b974d1c0aff0125116f02",
+      "vcsCommit": "69502ce83fdfecdd0beefd677e2abb3781b29d98",
+      "files": [
+        {
+          "path": "files/etemesi254--zune-image/69502ce83fdfecdd0beefd677e2abb3781b29d98/LICENSE.md",
+          "source": "https://raw.githubusercontent.com/etemesi254/zune-image/69502ce83fdfecdd0beefd677e2abb3781b29d98/LICENSE.md",
+          "sha256": "ab06c4120a17af4c930cde89c9a9087e2b6e8be08ed21652f32d2cbd7d890dc4"
+        },
+        {
+          "path": "files/spdx--license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+        }
+      ]
+    }
+  ]
+}

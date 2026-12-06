@@ -6,16 +6,21 @@ use anyhow::Result;
 use base64::Engine;
 use dioxus::{
     desktop::{Config, LogicalSize, WindowBuilder},
+    html::geometry::PixelsVector2D,
     prelude::*,
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
+mod desktop;
 mod detail_player;
 mod home_search;
+mod interaction;
 mod live_library;
 mod media_controls;
+pub mod playback_check;
 mod runtime;
 mod sites_settings;
+mod webview_security;
 mod widgets;
 use detail_player::*;
 use home_search::*;
@@ -24,22 +29,18 @@ use media_controls::*;
 use runtime::Services;
 use sites_settings::*;
 use widgets::*;
-const TOKENS: &str = include_str!("../../src/renderer/src/styles/tokens.css");
-const GLOBAL: &str = include_str!("../../src/renderer/src/styles/global.css");
-const PAGES: &str = include_str!("../../src/renderer/src/styles/pages.css");
-const ARTPLAYER: &str = include_str!("../../node_modules/artplayer/dist/artplayer.js");
-const HLS: &str = include_str!("../../node_modules/hls.js/dist/hls.min.js");
-const MPEGTS: &str = include_str!("../../node_modules/mpegts.js/dist/mpegts.js");
-const SHAKA: &str = include_str!("../../node_modules/shaka-player/dist/shaka-player.compiled.js");
-const SR_POLICY: &str = include_str!("ui/super_resolution_policy.js");
+const TOKENS: &str = include_str!("../assets/styles/tokens.css");
+const GLOBAL: &str = include_str!("../assets/styles/global.css");
+const PAGES: &str = include_str!("../assets/styles/pages.css");
+const ARTPLAYER: &str = include_str!("../assets/vendor/artplayer/artplayer.js");
+const HLS: &str = include_str!("../assets/vendor/hls.js/hls.min.js");
+const MPEGTS: &str = include_str!("../assets/vendor/mpegts.js/mpegts.js");
+const SHAKA: &str = include_str!("../assets/vendor/shaka-player/shaka-player.compiled.js");
 const SR_RENDERER: &str = include_str!("ui/super_resolution.js");
 const SR_EASU: &str = include_str!("ui/shaders/easu.frag.glsl");
 const SR_RCAS: &str = include_str!("ui/shaders/rcas.frag.glsl");
 const PLAYER_ADAPTERS: &str = include_str!("ui/player_bridge.js");
-const DANMAKU_PLUGIN: &str = include_str!(
-    "../../node_modules/artplayer-plugin-danmuku/dist/artplayer-plugin-danmuku.legacy.js"
-);
-const ICON: &[u8] = include_bytes!("../../build/icon.png");
+const ICON: &[u8] = include_bytes!("../assets/icons/icon.png");
 
 #[derive(Clone, PartialEq, Debug)]
 enum Page {
@@ -58,6 +59,7 @@ enum Page {
 struct Ui {
     services: Signal<Arc<Services>>,
     settings: Signal<Value>,
+    account_provider: Signal<usize>,
     sources: Signal<Vec<Value>>,
     sites: Signal<Vec<Value>>,
     library: Signal<Value>,
@@ -75,7 +77,9 @@ struct Ui {
     ready: Signal<bool>,
     revision: Signal<u64>,
     player_event: Signal<Value>,
-    external_player: Signal<Value>,
+    playback_controls: Signal<runtime::PlaybackControls>,
+    content_mount: Signal<Option<Rc<MountedData>>>,
+    navigation: Signal<u64>,
 }
 impl Ui {
     fn backend(self) -> Arc<Services> {
@@ -137,7 +141,20 @@ impl Ui {
             self.backend().catalogue.cancel_search();
         }
         self.page.set(page);
-        let _ = document::eval("document.querySelector('.app-content')?.scrollTo({top:0});");
+        self.navigation += 1;
+        let navigation = *self.navigation.peek();
+        if let Some(content) = self.content_mount.peek().clone() {
+            dioxus::core::spawn_forever(async move {
+                if navigation == *self.navigation.peek()
+                    && let Err(error) = content
+                        .scroll(PixelsVector2D::new(0.0, 0.0), ScrollBehavior::Instant)
+                        .await
+                    && navigation == *self.navigation.peek()
+                {
+                    self.notify(format!("切页滚动失败：{error}"), "warn");
+                }
+            });
+        }
     }
     fn patch(self, patch: Value) {
         if self
@@ -179,7 +196,7 @@ fn replace<T: PartialEq + 'static>(mut signal: Signal<T>, value: T) {
         signal.set(value);
     }
 }
-pub fn launch(store: Arc<Store>) -> Result<()> {
+fn desktop_config(store: &Store) -> Result<Config> {
     let settings = store.settings()?;
     let width = number(&settings["window"]["width"], 1440.0).max(1100.0);
     let height = number(&settings["window"]["height"], 900.0).max(700.0);
@@ -194,13 +211,18 @@ pub fn launch(store: Arc<Store>) -> Result<()> {
         .with_inner_size(LogicalSize::new(width, height))
         .with_min_inner_size(LogicalSize::new(1100.0, 700.0))
         .with_window_icon(Some(icon));
-    let config = Config::new()
+    Ok(webview_security::configure(Config::new()
         .with_window(window)
         .with_data_directory(store.root.join("session"))
         .with_menu(None)
         .with_custom_head(format!(
-            "<style>{TOKENS}\n{GLOBAL}\n{PAGES}\n#main{{height:100%}}</style>"
-        ));
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"{}\"><style>{}\n{GLOBAL}\n{PAGES}\n#main{{height:100%}}</style>",
+            crate::webview_policy::CONTENT_SECURITY_POLICY,
+            TOKENS.replace(":root[data-density=", ".app-shell[data-density=")
+        ))))
+}
+pub fn launch(store: Arc<Store>) -> Result<()> {
+    let config = desktop_config(&store)?;
     let services = Arc::new(Services::new(store)?);
     dioxus::LaunchBuilder::desktop()
         .with_cfg(config)
@@ -216,18 +238,143 @@ fn icon_url() -> String {
     )
 }
 
-#[allow(non_snake_case)]
-fn App() -> Element {
-    let svc = use_context::<Arc<Services>>();
-    let settings = svc.store.settings().unwrap_or_else(|_| json!({}));
-    let mut ui = Ui {
+#[cfg(test)]
+mod test_support {
+    use super::*;
+    use dioxus::core::{DynamicNode, TemplateNode, VNode};
+    use std::cell::Cell;
+
+    #[derive(Clone)]
+    struct Context {
+        services: Arc<Services>,
+        ui: Rc<Cell<Option<Ui>>>,
+    }
+
+    pub(super) fn provide_ui() -> Ui {
+        let context = use_context::<Context>();
+        let ui = Ui {
+            services: use_signal(|| context.services.clone()),
+            settings: use_signal(|| context.services.store.settings().unwrap()),
+            account_provider: use_signal(|| 0),
+            sources: use_signal(Vec::new),
+            sites: use_signal(Vec::new),
+            library: use_signal(|| json!({})),
+            page: use_signal(|| Page::Home),
+            origin: use_signal(|| Page::Home),
+            keyword: use_signal(String::new),
+            search_key: use_signal(|| None),
+            source_filter: use_signal(String::new),
+            browse: use_browse(),
+            results: use_signal(Vec::new),
+            browse_results: use_signal(Vec::new),
+            categories: use_signal(Vec::new),
+            busy: use_signal(|| false),
+            toasts: use_signal(Vec::new),
+            ready: use_signal(|| true),
+            revision: use_signal(|| 0),
+            player_event: use_signal(|| json!({})),
+            playback_controls: use_signal(runtime::PlaybackControls::default),
+            content_mount: use_signal(|| None),
+            navigation: use_signal(|| 0),
+        };
+        context.ui.set(Some(ui));
+        use_context_provider(|| ui);
+        ui
+    }
+
+    pub(super) fn build(root: fn() -> Element) -> (tempfile::TempDir, VirtualDom, Ui) {
+        build_with_store(root, |_| {})
+    }
+
+    pub(super) fn build_with_store(
+        root: fn() -> Element,
+        setup: impl FnOnce(&Store),
+    ) -> (tempfile::TempDir, VirtualDom, Ui) {
+        let (folder, dom, ui, _) = build_with_services(root, setup, |_| {});
+        (folder, dom, ui)
+    }
+
+    pub(super) fn build_with_services(
+        root: fn() -> Element,
+        setup: impl FnOnce(&Store),
+        configure: impl FnOnce(&mut Services),
+    ) -> (tempfile::TempDir, VirtualDom, Ui, dioxus::core::Mutations) {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(folder.path()).unwrap());
+        setup(&store);
+        let mut services = Services::new(store).unwrap();
+        configure(&mut services);
+        let context = Context {
+            services: Arc::new(services),
+            ui: Rc::new(Cell::new(None)),
+        };
+        let mut dom = VirtualDom::new(root);
+        dom.provide_root_context(context.clone());
+        let mutations = dom.rebuild_to_vec();
+        (folder, dom, context.ui.get().unwrap(), mutations)
+    }
+
+    #[derive(Default)]
+    pub(super) struct Rendered {
+        pub text: String,
+        pub attributes: String,
+        pub components: Vec<&'static str>,
+    }
+
+    pub(super) fn rendered(dom: &VirtualDom) -> Rendered {
+        fn static_text(node: &TemplateNode, out: &mut String) {
+            match node {
+                TemplateNode::Text { text } => out.push_str(text),
+                TemplateNode::Element { children, .. } => {
+                    for child in *children {
+                        static_text(child, out);
+                    }
+                }
+                TemplateNode::Dynamic { .. } => {}
+            }
+        }
+        fn visit(node: &VNode, dom: &VirtualDom, out: &mut Rendered) {
+            out.attributes.push_str(&format!(
+                "{:?}{:?}",
+                node.template.roots, node.dynamic_attrs
+            ));
+            for root in node.template.roots {
+                static_text(root, &mut out.text);
+            }
+            for (index, child) in node.dynamic_nodes.iter().enumerate() {
+                match child {
+                    DynamicNode::Text(text) => out.text.push_str(&text.value),
+                    DynamicNode::Fragment(nodes) => {
+                        for node in nodes {
+                            visit(node, dom, out);
+                        }
+                    }
+                    DynamicNode::Component(component) => {
+                        out.components.push(component.name);
+                        if let Some(scope) = component.mounted_scope(index, node, dom) {
+                            visit(scope.root_node(), dom, out);
+                        }
+                    }
+                    DynamicNode::Placeholder(_) => {}
+                }
+            }
+        }
+        let mut out = Rendered::default();
+        visit(dom.base_scope().root_node(), dom, &mut out);
+        out
+    }
+}
+
+fn use_ui(svc: Arc<Services>, settings: Value, origin: Page, ready: bool) -> Ui {
+    Ui {
         services: use_signal(|| svc),
         settings: use_signal(|| settings),
+        account_provider: use_signal(|| 0),
         sources: use_signal(Vec::new),
         sites: use_signal(Vec::new),
         library: use_signal(|| json!({})),
         page: use_signal(|| Page::Home),
-        origin: use_signal(|| Page::Browse),
+        origin: use_signal(|| origin),
         keyword: use_signal(String::new),
         search_key: use_signal(|| None),
         source_filter: use_signal(String::new),
@@ -237,11 +384,20 @@ fn App() -> Element {
         categories: use_signal(Vec::new),
         busy: use_signal(|| false),
         toasts: use_signal(Vec::new),
-        ready: use_signal(|| false),
+        ready: use_signal(|| ready),
         revision: use_signal(|| 0),
         player_event: use_signal(|| json!({})),
-        external_player: use_signal(|| json!({})),
-    };
+        playback_controls: use_signal(runtime::PlaybackControls::default),
+        content_mount: use_signal(|| None),
+        navigation: use_signal(|| 0),
+    }
+}
+
+#[allow(non_snake_case)]
+fn App() -> Element {
+    let svc = use_context::<Arc<Services>>();
+    let settings = svc.store.settings().unwrap_or_else(|_| json!({}));
+    let mut ui = use_ui(svc, settings, Page::Browse, false);
     use_context_provider(|| ui);
     use_future(move || async move {
         ui.refresh();
@@ -252,34 +408,29 @@ fn App() -> Element {
         ui.report(crate::presets::sync_remote(&svc.sources).await);
         ui.refresh();
     });
-    use_effect(move || {
-        let settings = ui.settings.read().clone();
-        let accent = s(&settings, "accent");
-        let density = s(&settings, "density");
-        let _ = document::eval(&format!(
-            "document.documentElement.style.setProperty('--accent',{});document.documentElement.style.setProperty('--accent-hover',{});document.documentElement.dataset.density={};",
-            json!(accent),
-            json!(shade(&accent)),
-            json!(density)
-        ));
-    });
     runtime::install(ui);
     if !*ui.ready.read() {
         return rsx! {div{class:"boot",img{class:"boot-logo",src:icon_url(),width:"52",height:"52"}div{class:"boot-text","正在加载本地配置…"}}};
     }
     let page = ui.page.read().clone();
     let collapsed = flag(&ui.settings.read()["sidebarCollapsed"], false);
+    let settings = ui.settings.read();
+    let accent = s(&settings, "accent");
+    let accent = interaction::accent_value(&accent);
+    let appearance = format!("--accent:{accent};--accent-hover:{}", shade(accent));
+    let density = s(&settings, "density");
+    let density = interaction::density_value(&density);
     let enabled = ui
         .sites
         .read()
         .iter()
-        .filter(|v| v["enabled"] == true && s(v, "unsupported").is_empty())
+        .filter(|v| v["enabled"] == true && crate::catalogue::locally_supported_site(v))
         .count();
-    rsx! {div{class:"app-shell",aside{class:if collapsed{"sidebar collapsed"}else{"sidebar"},div{class:"sidebar-brand",img{class:"sidebar-logo",src:icon_url(),alt:"",width:"28",height:"28"}div{class:"sidebar-name","蜡笔小新"}}
+    rsx! {div{class:"app-shell",style:appearance,"data-density":density,aside{class:if collapsed{"sidebar collapsed"}else{"sidebar"},div{class:"sidebar-brand",img{class:"sidebar-logo",src:icon_url(),alt:"",width:"28",height:"28"}div{class:"sidebar-name","蜡笔小新"}}
         nav{class:"sidebar-nav",for (target,label,icon,count) in [(Page::Home,"首页","home",0),(Page::Browse,"分类浏览","grid",0),(Page::Live,"电视直播","live",0),(Page::Library,"收藏与历史","star",0),(Page::Sites,"影视源","layers",enabled),(Page::Settings,"设置","settings",ui.sources.read().len())]{
             a{href:"#",class:if target==page||(target==Page::Browse&&matches!(page,Page::Search(_))){"nav-item active"}else{"nav-item"},title:label,onclick:move|e|{e.prevent_default();ui.go(target.clone());},span{class:"nav-icon",Icon{name:icon}}span{class:"nav-label","{label}"}if count>0{span{class:"nav-count","{count}"}}}
         }}div{class:"sidebar-foot",button{r#type:"button",class:"nav-item",title:if collapsed{"展开侧栏"}else{"收起侧栏"},onclick:move|_|ui.patch(json!({"sidebarCollapsed":!collapsed})),span{class:"nav-icon",Icon{name:if collapsed{"chevron-right"}else{"chevron-left"}}}span{class:"nav-label","收起侧栏"}}}}
-        div{class:"app-main",Topbar{}main{class:"app-content",match page{Page::Home=>rsx!{if ui.sources.read().is_empty(){FirstRun{}}else{Home{}}},Page::Browse=>rsx!{Search{key:"{Page::Browse:?}",keyword:String::new()}},Page::Search(wd)=>rsx!{Search{key:"search-{wd}",keyword:wd}},Page::Live=>rsx!{LivePage{}},Page::Library=>rsx!{Library{}},Page::Sites=>rsx!{Sites{}},Page::Settings=>rsx!{Settings{}},Page::Detail(key,id)=>rsx!{Detail{key:"detail-{key}-{id}",site_key:key,vod_id:id}},Page::Player(key,id,line,ep)=>rsx!{Player{key:"play-{key}-{id}-{line}-{ep}",site_key:key,vod_id:id,line_index:line,ep_index:ep,episode_name:None}},Page::PlayerByEpisodeName(key,id,ep,name)=>rsx!{Player{key:"play-{key}-{id}-source-{ep}",site_key:key,vod_id:id,line_index:0,ep_index:ep,episode_name:Some(name)}}}}}
+        div{class:"app-main",Topbar{}main{class:"app-content",onmounted:move |event|ui.content_mount.set(Some(event.data())),onscroll:move |_|ui.browse.on_scroll(ui),match page{Page::Home=>rsx!{if ui.sources.read().is_empty(){FirstRun{}}else{Home{}}},Page::Browse=>rsx!{Search{key:"{Page::Browse:?}",keyword:String::new()}},Page::Search(wd)=>rsx!{Search{key:"search-{wd}",keyword:wd}},Page::Live=>rsx!{LivePage{}},Page::Library=>rsx!{Library{}},Page::Sites=>rsx!{Sites{}},Page::Settings=>rsx!{Settings{}},Page::Detail(key,id)=>rsx!{Detail{key:"detail-{key}-{id}",site_key:key,vod_id:id}},Page::Player(key,id,line,ep)=>rsx!{Player{key:"play-{key}-{id}-{line}-{ep}",site_key:key,vod_id:id,line_index:line,ep_index:ep,episode_name:None}},Page::PlayerByEpisodeName(key,id,ep,name)=>rsx!{Player{key:"play-{key}-{id}-source-{ep}",site_key:key,vod_id:id,line_index:0,ep_index:ep,episode_name:Some(name)}}}}}
         Toasts{}
     }}
 }

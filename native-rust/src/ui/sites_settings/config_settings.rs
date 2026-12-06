@@ -33,12 +33,13 @@ pub(in crate::ui) fn Settings() -> Element {
         super::parses::ParseSettings{}
         super::preferences::GeneralSettings{}
         super::preferences::AiSettings{}
-        section{class:"section",div{class:"section-head",div{class:"section-title","配置格式"}div{class:"section-more","完整规范见项目根目录「功能框架.txt」第 5 章"}}div{class:"panel",div{class:"code-block",{JSON_SAMPLE}}div{class:"fs-12 text-3",style:"margin-top:10px;line-height:1.8",div{"· A 方言：与安卓版 TVBox 相同的 sites / lives / parses 结构，可直接导入现成订阅。"}div{"· B 方言：加上 format: tvbox-desktop/1，站点可以只写 type: cms 或 html，其余字段自动归一化。"}div{"· 桌面端内置 Spider 宿主，可下载并转换 spider jar。只有缺少 spider 文件或不兼容的站点会显示原因。"}}}}
+        super::accounts::CloudAccountSettings{}
+        section{class:"section",div{class:"section-head",div{class:"section-title","配置格式"}div{class:"section-more","完整规范见项目根目录「功能框架.txt」第 5 章"}}div{class:"panel",div{class:"code-block",{JSON_SAMPLE}}div{class:"fs-12 text-3",style:"margin-top:10px;line-height:1.8",div{"· A 方言：支持 TVBox 的 sites / lives 结构；旧 parses 记录只保留，不调用远程解析。"}div{"· B 方言：加上 format: tvbox-desktop/1，站点可以只写 type: cms 或 html，其余字段自动归一化。"}div{"· Spider 由 Rust 原生适配器处理，不下载、转换或执行 JAR。未迁协议保留在影视源列表中并显示具体原因。"}}}}
         section{class:"section",div{class:"section-head",div{class:"section-title","关于"}button{class:"btn btn-ghost btn-sm",onclick:move |_|ui.go(Page::Sites),"查看影视源 →"}}div{class:"panel",
             div{class:"kv",div{class:"kv-key","版本"}div{class:"kv-value mono","v"{env!("CARGO_PKG_VERSION")}}}
             div{class:"kv",div{class:"kv-key","运行环境"}div{class:"kv-value mono","Rust · Dioxus · Microsoft Edge WebView2"}}
-            div{class:"kv",div{class:"kv-key","数据目录"}div{class:"kv-value mono truncate",title:data_dir.clone(),"{data_dir}"}button{class:"btn btn-sm",onclick:move |_|{ui.report(crate::player::open_path(&ui.backend().store.root));},"打开目录"}}
-            div{class:"kv",div{class:"kv-key","开源组件"}div{class:"kv-value","Dioxus · ArtPlayer · hls.js · reqwest · scraper · Java Spider"}}
+            div{class:"kv",div{class:"kv-key","数据目录"}div{class:"kv-value mono truncate",title:data_dir.clone(),"{data_dir}"}button{class:"btn btn-sm",onclick:move |_|{ui.report(crate::ui::desktop::open_path(&ui.backend().store.root));},"打开目录"}}
+            div{class:"kv",div{class:"kv-key","开源组件"}div{class:"kv-value","Dioxus · ArtPlayer · hls.js · mpegts.js · Shaka · reqwest · scraper"}}
         }div{class:"banner banner-info",style:"margin-top:12px","本软件是纯粹的空壳播放器，不内置、不提供、不分发任何影视内容。请自行添加合法的配置源。"}}
     }}}
 }
@@ -76,5 +77,5 @@ const JSON_SAMPLE: &str = r#"{
       "rules": { "list": ".result li", "name": "a", "link": "a" } }
   ],
   "lives": [ { "name": "默认直播", "type": 0, "url": "https://example.com/live.txt" } ],
-  "parses": [ { "name": "解析线路", "type": 1, "url": "https://example.com/jx?url=" } ]
+  "parses": []
 }"#;

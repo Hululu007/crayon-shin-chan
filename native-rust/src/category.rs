@@ -206,6 +206,7 @@ impl Catalogue {
         on_progress: Option<LoadProgress>,
     ) -> Result<Vec<Value>> {
         let revision = self.sources.revision();
+        let generation = self.cache.generation();
         if let Some(value) = self.cache.read(&format!("categories:{revision}")) {
             if let Some(callback) = &on_progress {
                 callback(value.clone());
@@ -235,7 +236,7 @@ impl Catalogue {
             }
         }
         let buckets = merge_categories(&trees);
-        self.cache_categories(revision, &buckets, failed);
+        self.cache_categories(revision, generation, &buckets, failed);
         Ok(buckets)
     }
 
@@ -251,6 +252,7 @@ impl Catalogue {
         on_progress: Option<LoadProgress>,
     ) -> Result<Value> {
         let revision = self.sources.revision();
+        let generation = self.cache.generation();
         let sites = self.available()?;
         let mut trees = vec![None; sites.len()];
         let mut categories = self
@@ -315,7 +317,7 @@ impl Catalogue {
                         }
                     }
                     if classified == sites.len() {
-                        self.cache_categories(revision, &snapshot, failed);
+                        self.cache_categories(revision, generation, &snapshot, failed);
                     }
                     categories = Some(snapshot);
                 }
@@ -347,9 +349,10 @@ impl Catalogue {
         Ok(browse_result(&sites, &order, &pages, bucket, sub, page))
     }
 
-    fn cache_categories(&self, revision: u64, categories: &[Value], failed: bool) {
+    fn cache_categories(&self, revision: u64, generation: u64, categories: &[Value], failed: bool) {
         if revision == self.sources.revision() {
-            self.cache.insert(
+            self.cache.insert_if_generation(
+                generation,
                 format!("categories:{revision}"),
                 json!(categories),
                 Duration::from_secs(if failed { 60 } else { 600 }),

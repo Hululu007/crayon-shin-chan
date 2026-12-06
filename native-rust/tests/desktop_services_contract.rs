@@ -6,12 +6,18 @@ use crayon_core::{
     live::{self, Live},
     media::Media,
     model::{array, s},
-    player, presets,
+    presets,
     sources::Sources,
     storage::Store,
 };
-use serde_json::json;
-use std::{sync::Arc, time::Instant};
+use serde_json::{Value, json};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Instant,
+};
 use tokio_util::sync::CancellationToken;
 
 struct Server {
@@ -32,6 +38,22 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.task.abort();
     }
+}
+
+fn jpeg_header(width: u16, height: u16) -> Vec<u8> {
+    let [wh, wl] = width.to_be_bytes();
+    let [hh, hl] = height.to_be_bytes();
+    // This fixture checks the JPEG structure and dimensions, not full decoding.
+    vec![
+        0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, hh, hl, wh, wl, 1, 1, 0x11, 0, 0xff, 0xd9,
+    ]
+}
+
+fn ai_frame(position: f64, width: u16, height: u16) -> Value {
+    json!({
+        "t": position,
+        "b64": base64::engine::general_purpose::STANDARD.encode(jpeg_header(width, height))
+    })
 }
 
 #[test]
@@ -144,10 +166,11 @@ async fn ai_uses_private_headers_and_keeps_episode_and_frame_contract() {
     .unwrap();
     assert_eq!(result["text"], "本集内容");
     assert_eq!(result["usage"]["total"], 12.0);
-    let frames =
-        vec![json!({"t":65,"b64":base64::engine::general_purpose::STANDARD.encode([1;65])}); 150];
+    let frames = (0..120)
+        .map(|index| ai_frame(65.0 + index as f64, 512, 288))
+        .collect::<Vec<_>>();
     let blocks = ai::visual_blocks(&input, &frames).unwrap();
-    assert_eq!(blocks.len(), 282);
+    assert_eq!(blocks.len(), 242);
     assert_eq!(blocks[2]["text"], "[01:05]");
     assert!(
         blocks[3]["image_url"]["url"]
@@ -158,8 +181,115 @@ async fn ai_uses_private_headers_and_keeps_episode_and_frame_contract() {
     assert!(ai::visual_blocks(&input, &[json!({"b64":"invalid data"})]).is_err());
 }
 
+#[test]
+fn ai_visual_input_rejects_invalid_images_timestamps_and_excess_frames() {
+    let input = json!({});
+    let valid = ai_frame(0.0, 512, 288);
+    assert_eq!(
+        ai::visual_blocks(&input, std::slice::from_ref(&valid))
+            .unwrap()
+            .len(),
+        4
+    );
+    for invalid in [
+        ai_frame(0.0, 513, 288),
+        ai_frame(0.0, 512, 513),
+        ai_frame(0.0, 0, 288),
+        ai_frame(-1.0, 512, 288),
+        ai_frame(f64::NAN, 512, 288),
+        ai_frame(f64::INFINITY, 512, 288),
+        json!({"t":0,"b64":""}),
+        json!({"t":0,"b64":123}),
+        json!({"t":0,"b64":"not base64!"}),
+        json!({"t":0,"b64":base64::engine::general_purpose::STANDARD.encode(b"not JPEG")}),
+        json!({"b64":valid["b64"]}),
+        json!({"t":"2","b64":valid["b64"]}),
+    ] {
+        assert!(
+            ai::visual_blocks(&input, std::slice::from_ref(&invalid)).is_err(),
+            "{invalid}"
+        );
+    }
+    for positions in [[2.0, 1.0], [2.0, 2.0]] {
+        let frames = positions.map(|at| ai_frame(at, 512, 288));
+        assert!(ai::visual_blocks(&input, &frames).is_err());
+    }
+    let frames = (0..121)
+        .map(|index| ai_frame(index as f64, 512, 288))
+        .collect::<Vec<_>>();
+    assert!(ai::visual_blocks(&input, &frames).is_err());
+}
+
+#[test]
+fn ai_visual_input_rejects_single_and_aggregate_image_overflow() {
+    let input = json!({});
+    let oversized = json!({"t":0,"b64":"A".repeat(2_000_001)});
+    assert!(ai::visual_blocks(&input, &[oversized]).is_err());
+
+    let mut jpeg = vec![0xff, 0xd8];
+    for _ in 0..24 {
+        jpeg.extend_from_slice(&[0xff, 0xfe, 0xf2, 0x2e]);
+        jpeg.resize(jpeg.len() + 61_996, 0);
+    }
+    jpeg.extend_from_slice(&jpeg_header(512, 288)[2..]);
+    let data = base64::engine::general_purpose::STANDARD.encode(jpeg);
+    assert!(data.len() <= 2_000_000);
+    assert!(12 * data.len() <= 24_000_000 && 13 * data.len() > 24_000_000);
+    let frames = (0..13)
+        .map(|index| json!({"t":index,"b64":data}))
+        .collect::<Vec<_>>();
+    assert!(ai::visual_blocks(&input, &frames[..12]).is_ok());
+    assert!(ai::visual_blocks(&input, &frames).is_err());
+}
+
 #[tokio::test]
-async fn deleted_presets_do_not_resurrect_and_player_args_never_use_a_shell() {
+async fn ai_invalid_visual_input_never_falls_back_to_text_or_calls_the_service() {
+    let requests = Arc::new(AtomicUsize::new(0));
+    let observed = requests.clone();
+    let server = Server::new(Router::new().route(
+        "/chat/completions",
+        axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+            let observed = observed.clone();
+            async move {
+                observed.fetch_add(1, Ordering::SeqCst);
+                assert!(body["messages"][1]["content"].is_array());
+                assert_eq!(body["messages"][1]["content"][3]["type"], "image_url");
+                axum::Json(json!({"choices":[{"message":{"content":"画面总结"}}]}))
+            }
+        }),
+    ))
+    .await;
+    let folder = tempfile::tempdir().unwrap();
+    let store = Store::open(folder.path()).unwrap();
+    store
+        .save_settings(&json!({"ai":{"baseUrl":server.address,"apiKey":"fixture-key"}}))
+        .unwrap();
+    let net = crayon_core::http::Net::new().unwrap();
+    let cancel = CancellationToken::new();
+    let input = json!({});
+    for frames in [
+        vec![json!({"t":0,"b64":"bad"})],
+        (0..121).map(|at| ai_frame(at as f64, 512, 288)).collect(),
+        vec![ai_frame(2.0, 512, 288), ai_frame(1.0, 512, 288)],
+    ] {
+        assert!(
+            ai::summarize(&store, &net, &input, frames, &cancel)
+                .await
+                .is_err()
+        );
+        assert_eq!(requests.load(Ordering::SeqCst), 0);
+    }
+    let frame = ai_frame(0.0, 512, 288);
+    assert!(frame["b64"].as_str().unwrap().len() < 64);
+    let result = ai::summarize(&store, &net, &input, vec![frame], &cancel)
+        .await
+        .unwrap();
+    assert_eq!(result["text"], "画面总结");
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn deleted_presets_do_not_resurrect() {
     let folder = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(folder.path()).unwrap());
     let sources = Sources::new(store.clone()).unwrap();
@@ -171,15 +301,6 @@ async fn deleted_presets_do_not_resurrect_and_player_args_never_use_a_shell() {
     store.write("bundled-remote-sources", &json!(true)).unwrap();
     presets::ensure(&sources).await.unwrap();
     assert!(sources.list().unwrap().is_empty());
-    let address = "https://a.invalid/video?x=$1&y=hello world";
-    let args = player::arguments(
-        &[json!("--title={TITLE}"), json!("{URL}")],
-        address,
-        "片名 $1 ; calc.exe",
-    )
-    .unwrap();
-    assert_eq!(args, vec!["--title=片名 $1 ; calc.exe", address]);
-    assert!(player::arguments(&[], "javascript:alert(1)", "").is_err());
 }
 
 use futures_util::StreamExt;

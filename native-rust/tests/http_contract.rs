@@ -1,0 +1,266 @@
+use crayon_core::{
+    config::{MAX_CONFIG_SOURCE_BYTES, load_payload},
+    http::{Net, Request},
+};
+use reqwest::Method;
+use serde_json::json;
+use std::{sync::Arc, time::Duration};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    sync::Notify,
+    task::JoinHandle,
+};
+use tokio_util::sync::CancellationToken;
+
+struct Server {
+    address: String,
+    sent: Arc<Notify>,
+    task: JoinHandle<()>,
+}
+
+impl Server {
+    async fn new(headers: &str, body: Vec<u8>, finish: bool) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/fixture", listener.local_addr().unwrap());
+        let sent = Arc::new(Notify::new());
+        let response = format!("HTTP/1.1 200 OK\r\n{headers}\r\n").into_bytes();
+        let task = tokio::spawn({
+            let sent = sent.clone();
+            async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0; 1024];
+                while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                    let count = socket.read(&mut buffer).await.unwrap();
+                    assert_ne!(count, 0);
+                    request.extend_from_slice(&buffer[..count]);
+                }
+                if socket.write_all(&response).await.is_err() {
+                    return;
+                }
+                if socket.write_all(&body).await.is_err() {
+                    return;
+                }
+                sent.notify_one();
+                if finish {
+                    socket.shutdown().await.unwrap();
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            }
+        });
+        Self {
+            address,
+            sent,
+            task,
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+#[tokio::test]
+async fn content_length_above_limit_is_rejected_before_the_body_arrives() {
+    let server = Server::new("Content-Length: 4\r\n", vec![], false).await;
+    let error = tokio::time::timeout(
+        Duration::from_secs(2),
+        Net::new().unwrap().get_limited(
+            &server.address,
+            &json!({}),
+            30.0,
+            &CancellationToken::new(),
+            3,
+        ),
+    )
+    .await
+    .expect("the advertised length must fail without awaiting body bytes")
+    .unwrap_err();
+    assert!(error.to_string().contains("3 字节"));
+}
+
+#[tokio::test]
+async fn limited_get_keeps_exact_limits_for_chunked_and_unknown_lengths() {
+    for (headers, body) in [
+        ("Connection: close\r\n", b"abcd".to_vec()),
+        (
+            "Transfer-Encoding: chunked\r\n",
+            b"2\r\nab\r\n2\r\ncd\r\n0\r\n\r\n".to_vec(),
+        ),
+        ("Content-Length: 4\r\n", b"abcd".to_vec()),
+    ] {
+        let server = Server::new(headers, body, true).await;
+        let response = Net::new()
+            .unwrap()
+            .get_limited(
+                &server.address,
+                &json!({}),
+                30.0,
+                &CancellationToken::new(),
+                4,
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.bytes, b"abcd");
+        assert_eq!(response.status, 200);
+        assert_eq!(response.url, server.address);
+    }
+}
+
+#[tokio::test]
+async fn unknown_and_chunked_bodies_stop_at_the_first_excess_byte_without_eof() {
+    for (headers, body) in [
+        ("Connection: close\r\n", b"abcd".to_vec()),
+        (
+            "Transfer-Encoding: chunked\r\n",
+            b"2\r\nab\r\n2\r\ncd\r\n".to_vec(),
+        ),
+    ] {
+        let server = Server::new(headers, body, false).await;
+        let error = tokio::time::timeout(
+            Duration::from_secs(2),
+            Net::new().unwrap().get_limited(
+                &server.address,
+                &json!({}),
+                30.0,
+                &CancellationToken::new(),
+                3,
+            ),
+        )
+        .await
+        .expect("an excess chunk must fail before the server closes the response")
+        .unwrap_err();
+        assert!(error.to_string().contains("3 字节"));
+    }
+}
+
+#[tokio::test]
+async fn limited_request_preserves_cancellation_while_body_is_incomplete() {
+    let server = Server::new("Content-Length: 4\r\n", b"a".to_vec(), false).await;
+    let cancel = CancellationToken::new();
+    let task = tokio::spawn({
+        let cancel = cancel.clone();
+        let address = server.address.clone();
+        async move {
+            Net::new()
+                .unwrap()
+                .request_limited(
+                    Request {
+                        url: &address,
+                        method: Method::GET,
+                        headers: &json!({}),
+                        body: None,
+                        timeout: 30.0,
+                        allow_http_error: false,
+                    },
+                    &cancel,
+                    4,
+                )
+                .await
+        }
+    });
+    server.sent.notified().await;
+    cancel.cancel();
+    let error = tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .expect("cancellation must interrupt an incomplete body")
+        .unwrap()
+        .unwrap_err();
+    assert!(error.to_string().contains("取消"));
+}
+
+#[tokio::test]
+async fn response_limits_apply_to_decoded_gzip_bytes() {
+    use std::io::Write;
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gzip.write_all(&vec![b'x'; 4096]).unwrap();
+    let compressed = gzip.finish().unwrap();
+    assert!(compressed.len() < 64);
+    let headers = format!(
+        "Content-Encoding: gzip\r\nContent-Length: {}\r\n",
+        compressed.len()
+    );
+    let server = Server::new(&headers, compressed, true).await;
+    let error = Net::new()
+        .unwrap()
+        .get_limited(
+            &server.address,
+            &json!({}),
+            30.0,
+            &CancellationToken::new(),
+            64,
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("64 字节"));
+}
+
+#[tokio::test]
+async fn zero_byte_limit_accepts_only_an_empty_response() {
+    for (body, expected_ok) in [(vec![], true), (b"x".to_vec(), false)] {
+        let headers = format!("Content-Length: {}\r\n", body.len());
+        let server = Server::new(&headers, body, true).await;
+        let result = Net::new()
+            .unwrap()
+            .get_limited(
+                &server.address,
+                &json!({}),
+                30.0,
+                &CancellationToken::new(),
+                0,
+            )
+            .await;
+        assert_eq!(result.is_ok(), expected_ok);
+    }
+}
+
+#[tokio::test]
+async fn config_rejects_an_oversized_advertised_body_before_downloading() {
+    let headers = format!("Content-Length: {}\r\n", MAX_CONFIG_SOURCE_BYTES + 1);
+    let server = Server::new(&headers, vec![], false).await;
+    let error = tokio::time::timeout(
+        Duration::from_secs(2),
+        load_payload(
+            &Net::new().unwrap(),
+            &server.address,
+            30.0,
+            &CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("configuration must apply its own limit before downloading")
+    .unwrap_err();
+    assert!(error.to_string().contains("33554432 字节"));
+}
+
+#[tokio::test]
+async fn config_stops_oversized_unknown_length_and_chunked_streams() {
+    for chunked in [false, true] {
+        let bytes = vec![b' '; MAX_CONFIG_SOURCE_BYTES + 1];
+        let (headers, body) = if chunked {
+            let mut body = format!("{:x}\r\n", bytes.len()).into_bytes();
+            body.extend_from_slice(&bytes);
+            body.extend_from_slice(b"\r\n");
+            ("Transfer-Encoding: chunked\r\n", body)
+        } else {
+            ("Connection: close\r\n", bytes)
+        };
+        let server = Server::new(headers, body, false).await;
+        let error = tokio::time::timeout(
+            Duration::from_secs(5),
+            load_payload(
+                &Net::new().unwrap(),
+                &server.address,
+                30.0,
+                &CancellationToken::new(),
+            ),
+        )
+        .await
+        .expect("configuration must reject excess bytes without waiting for EOF")
+        .unwrap_err();
+        assert!(error.to_string().contains("33554432 字节"));
+    }
+}

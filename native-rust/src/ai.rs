@@ -1,10 +1,10 @@
 use crate::{
+    capture_contract::{MAX_FRAMES, MAX_TOTAL_BASE64_BYTES, validate_jpeg_base64},
     http::Net,
     model::{number, s},
     storage::Store,
 };
-use anyhow::{Context, Result, bail};
-use base64::Engine;
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -62,31 +62,48 @@ pub fn plan_frames(duration: f64) -> Vec<f64> {
     if span <= 0.0 {
         return vec![2.0_f64.min(duration)];
     }
-    let step = 20.0_f64.max(span / 120.0);
+    let step = 20.0_f64.max(span / MAX_FRAMES as f64);
     let mut targets = Vec::new();
     let mut at = 2.0;
-    while at < duration - 1.0 && targets.len() < 120 {
+    while at < duration - 1.0 && targets.len() < MAX_FRAMES {
         targets.push(at);
         at += step;
     }
     targets
 }
 pub fn visual_blocks(input: &Value, frames: &[Value]) -> Result<Vec<Value>> {
+    ensure!(frames.len() <= MAX_FRAMES, "抽帧超过 120 张上限");
+    let mut total_bytes = 0usize;
+    let mut previous_position = None;
     let mut blocks = vec![
         json!({"type":"text","text":build_user(input)}),
         json!({"type":"text","text":format!("【按时间顺序抽取的画面】共 {} 帧，每帧前标着它在片中的时间点。",frames.len())}),
     ];
-    for frame in frames.iter().take(140) {
-        let data = s(frame, "b64");
-        if data.len() > 2_000_000 {
-            bail!("单帧图片超过 2MB 上限");
+    for frame in frames {
+        let position = frame
+            .get("t")
+            .and_then(Value::as_f64)
+            .filter(|position| position.is_finite() && *position >= 0.0)
+            .context("抽帧时间点必须是非负有限数值")?;
+        if let Some(previous) = previous_position {
+            ensure!(position > previous, "抽帧时间点必须严格递增");
         }
-        base64::engine::general_purpose::STANDARD
-            .decode(&data)
-            .context("抽帧数据不是有效 Base64")?;
-        let seconds = number(&frame["t"], 0.0).max(0.0).round() as usize;
+        let data = frame
+            .get("b64")
+            .and_then(Value::as_str)
+            .context("抽帧图片必须是 Base64 字符串")?;
+        total_bytes = total_bytes
+            .checked_add(data.len())
+            .context("抽帧总大小溢出")?;
+        ensure!(
+            total_bytes <= MAX_TOTAL_BASE64_BYTES,
+            "抽帧总 Base64 数据超过 24 MB 上限"
+        );
+        validate_jpeg_base64(data)?;
+        previous_position = Some(position);
+        let seconds = position.round() as u64;
         blocks.push(json!({"type":"text","text":format!("[{:02}:{:02}]",seconds/60,seconds%60)}));
-        let address = ["data:", "image/jpeg;base64,", &data].concat();
+        let address = ["data:", "image/jpeg;base64,", data].concat();
         blocks.push(json!({"type":"image_url","image_url":{"url":address,"detail":"low"}}));
     }
     Ok(blocks)
@@ -116,11 +133,6 @@ pub async fn summarize(
         &base
     }
     .trim_end_matches('/');
-    let frames: Vec<_> = frames
-        .into_iter()
-        .filter(|v| s(v, "b64").len() > 64)
-        .take(140)
-        .collect();
     let visual = !frames.is_empty();
     let user = if visual {
         json!(visual_blocks(input, &frames)?)

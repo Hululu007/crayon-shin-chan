@@ -7,6 +7,10 @@ use base64::Engine;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{collections::HashSet, sync::LazyLock};
+mod bounded;
+mod hex_tag;
+pub use bounded::{MAX_CONFIG_BYTES, MAX_CONFIG_DEPTH, MAX_CONFIG_SOURCE_BYTES};
+use tokio::io::AsyncReadExt;
 
 static BARE_DOMAIN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^[\w.-]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)").expect("constant regex")
@@ -21,7 +25,7 @@ static PYTHON_FILE: LazyLock<Regex> =
 static JS_FILE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\.js(?:\?|$)").expect("constant regex"));
 static CIPHER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^2423[0-9a-f]{16,}").expect("constant regex"));
+    LazyLock::new(|| Regex::new(r"(?i)^2423").expect("constant regex"));
 use tokio_util::sync::CancellationToken;
 
 pub fn normalize_url(input: &str) -> String {
@@ -175,6 +179,94 @@ fn rules(input: &Value) -> Value {
     out
 }
 
+fn native_options(input: &Value) -> Option<Value> {
+    let options = input.as_object()?;
+    for (key, value) in options {
+        if !matches!(
+            key.as_str(),
+            "baseUrl"
+                | "searchBaseUrl"
+                | "filterUrl"
+                | "authBaseUrl"
+                | "openBaseUrl"
+                | "userBaseUrl"
+                | "aliBaseUrl"
+                | "aliAuthBaseUrl"
+                | "aliOpenBaseUrl"
+                | "aliUserBaseUrl"
+                | "quarkBaseUrl"
+                | "ucBaseUrl"
+                | "baiduBaseUrl"
+                | "guangyaBaseUrl"
+                | "guangyaAuthBaseUrl"
+                | "pan123BaseUrl"
+                | "pan123WebBaseUrl"
+                | "baiduPcsBaseUrl"
+                | "overseasBaseUrl"
+                | "huyaBaseUrl"
+                | "huyaProfileBaseUrl"
+                | "huyaCategoryBaseUrl"
+                | "douyuBaseUrl"
+                | "douyuMobileBaseUrl"
+                | "biliBaseUrl"
+                | "playBaseUrl"
+                | "fallbackBaseUrl"
+                | "aitingBaseUrl"
+                | "discoveryBaseUrl"
+                | "discoveryUrl"
+                | "p2sBaseUrl"
+        ) {
+            return None;
+        }
+        let value = value.as_str()?.trim();
+        if value.is_empty() || value.len() > 8192 {
+            return None;
+        }
+        let url = url::Url::parse(value).ok()?;
+        if !matches!(url.scheme(), "http" | "https")
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+            || (key != "filterUrl" && url.query().is_some())
+        {
+            return None;
+        }
+    }
+    Some(input.clone())
+}
+
+fn legacy_tuxiaobei(raw_type: &str, loader: &str, rule: &str) -> bool {
+    let resource = |raw: &str| {
+        if raw.len() > 8192
+            || raw.trim() != raw
+            || raw.contains('\\')
+            || raw.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let url = url::Url::parse(raw).ok()?;
+        (matches!(url.scheme(), "http" | "https")
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none())
+        .then_some(url)
+    };
+    let Some((loader, rule)) = resource(loader).zip(resource(rule)) else {
+        return false;
+    };
+    raw_type == "3"
+        && loader.origin() == rule.origin()
+        && loader.path_segments().and_then(Iterator::last) == Some("drpy2.min.js")
+        && rule
+            .path_segments()
+            .and_then(Iterator::last)
+            .and_then(|name| name.strip_suffix(".js"))
+            .is_some_and(|name| name.eq_ignore_ascii_case("%E5%85%94%E5%B0%8F%E8%B4%9D"))
+}
+
 pub fn normalize_site(
     raw: &Value,
     id: &str,
@@ -197,7 +289,7 @@ pub fn normalize_site(
         .or_else(|| raw["ext"].get("api"))
         .map(text)
         .unwrap_or_default();
-    let api = if url::Url::parse(&api).is_ok() {
+    let api = if api.starts_with("com.github.catvod.spider.") || url::Url::parse(&api).is_ok() {
         api
     } else if BARE_DOMAIN.is_match(&api) && !LOCAL_FILE.is_match(&api) {
         format!("https://{api}")
@@ -255,6 +347,18 @@ pub fn normalize_site(
         .as_str()
         .map(|v| resolve(v, base))
         .unwrap_or_else(|| spider.to_owned());
+    let native_tuxiaobei = legacy_tuxiaobei(&raw_type, &api, &ext);
+    let (api, ext, jar) = if native_tuxiaobei {
+        kind = 3;
+        header = json!({});
+        (
+            "https://www.tuxiaobei.com/".to_owned(),
+            String::new(),
+            String::new(),
+        )
+    } else {
+        (api, ext, jar)
+    };
     let searchable = flag(&raw["searchable"], true);
     let mut site = json!({"key":key,"name":if name.is_empty(){&key}else{&name},"type":kind,"api":api,"ext":ext,"jar":jar,"searchable":searchable,"quickSearch":flag(&raw["quickSearch"],searchable),"filterable":flag(&raw["filterable"],kind==3||kind==4),"playerType":number(&raw["playerType"],1.0),"header":header,"sourceId":id,"sourceName":source_name,"enabled":flag(&raw["enabled"],true),"rules":rule});
     let fallback_timeout = number(&defaults["timeout"], 0.0);
@@ -279,13 +383,23 @@ pub fn normalize_site(
             .any(|s| lower.starts_with(s))
     {
         Some("该站点依赖内置 Spider 或本地资源，桌面端无法直接请求")
-    } else if lower.starts_with("csp_") {
-        site["spiderClass"] = json!(format!("com.github.catvod.spider.{}", &api[4..]));
-        if raw.get("enabled").is_none() {
-            site["enabled"] = json!(false);
-        }
-        if jar.is_empty() {
-            Some("该站点依赖 Spider，但配置没有提供 spider 文件")
+    } else if lower.starts_with("csp_") || api.starts_with("com.github.catvod.spider.") {
+        site["spiderClass"] = if lower.starts_with("csp_") {
+            json!(format!("com.github.catvod.spider.{}", &api[4..]))
+        } else {
+            json!(api)
+        };
+        if crate::spider::native_supported(&site) {
+            if let Some(options) = raw.get("native") {
+                if let Some(options) = native_options(options) {
+                    site["native"] = options;
+                    None
+                } else {
+                    Some("原生源 native 配置只允许已登记、无凭据的 HTTP(S) 协议端点")
+                }
+            } else {
+                None
+            }
         } else {
             None
         }
@@ -373,16 +487,11 @@ pub fn parse_config(raw: &Value, id: &str, name: &str, base: &str, timeout: f64)
 }
 
 pub fn parse_json_text(input: &str) -> Result<Value> {
-    let input = input.trim_start_matches('\u{feff}').trim();
-    let start = input.find(['{', '[']).context("配置内容不是合法 JSON")?;
-    let end = input.rfind(['}', ']']).context("配置内容不是合法 JSON")?;
-    if end <= start {
-        bail!("配置内容不是合法 JSON");
-    }
-    json5::from_str(&input[start..=end]).context("无法解析配置 JSON")
+    json5::from_str(bounded::json_span(input)?).context("无法解析配置 JSON")
 }
 
 pub fn image_tail(bytes: &[u8]) -> Result<String> {
+    bounded::source_size(bytes.len() as u64)?;
     let end = bytes
         .windows(2)
         .rposition(|v| v == [0xff, 0xd9])
@@ -411,47 +520,60 @@ pub async fn load_payload(
     timeout: f64,
     cancel: &CancellationToken,
 ) -> Result<Value> {
+    if cancel.is_cancelled() {
+        bail!("请求已取消");
+    }
     if !is_http_url(address) {
-        return parse_json_text(
-            &tokio::fs::read_to_string(address)
-                .await
-                .context("无法读取本地配置")?,
-        );
+        let bytes = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => bail!("请求已取消"),
+            result = async {
+                let file = tokio::fs::File::open(address).await.context("无法读取本地配置")?;
+                bounded::source_size(file.metadata().await.context("无法检查本地配置大小")?.len())?;
+                let mut bytes = Vec::new();
+                file.take(MAX_CONFIG_SOURCE_BYTES as u64 + 1)
+                    .read_to_end(&mut bytes)
+                    .await
+                    .context("无法读取本地配置")?;
+                bounded::source_size(bytes.len() as u64)?;
+                Ok::<_, anyhow::Error>(bytes)
+            } => result?,
+        };
+        return parse_payload(&bytes, "");
     }
     let response = net
-        .get(address, &json!({"User-Agent":CONFIG_UA}), timeout, cancel)
+        .get_limited(
+            address,
+            &json!({"User-Agent":CONFIG_UA}),
+            timeout,
+            cancel,
+            MAX_CONFIG_SOURCE_BYTES,
+        )
         .await?;
     let content_type = response
         .headers
         .get("content-type")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    if content_type.starts_with("image/")
-        || response.bytes.starts_with(&[0xff, 0xd8])
-        || response.bytes.starts_with(b"\x89PNG")
+    parse_payload(&response.bytes, content_type)
+}
+
+fn parse_payload(bytes: &[u8], content_type: &str) -> Result<Value> {
+    bounded::source_size(bytes.len() as u64)?;
+    if content_type.to_ascii_lowercase().starts_with("image/")
+        || bytes.starts_with(&[0xff, 0xd8])
+        || bytes.starts_with(b"\x89PNG")
     {
-        return parse_json_text(&image_tail(&response.bytes)?);
+        return parse_payload_text(&image_tail(bytes)?);
     }
-    let content = decode(&response.bytes, content_type);
-    let content = content.trim();
-    if CIPHER.is_match(content) {
-        let response = net.request(crate::http::Request {url: "http://肥猫.net/api/parse",method: reqwest::Method::POST,headers: &json!({"User-Agent":CONFIG_UA,"Content-Type":"application/json","X-Requested-With":"fetch"}),body: Some(serde_json::to_vec(&json!({"url":"","content":content}))?),timeout: timeout.max(30.0),allow_http_error: false},cancel).await?;
-        let payload: Value =
-            serde_json::from_str(&response.text()).context("解密服务返回内容无效")?;
-        if payload["ok"] == false {
-            bail!("{}", s(&payload, "error"));
-        }
-        let output = payload
-            .get("json")
-            .or_else(|| payload.get("config"))
-            .context("解密服务没有返回配置内容")?;
-        return if let Some(output) = output.as_str() {
-            parse_json_text(output)
-        } else if output.is_object() || output.is_array() {
-            Ok(output.clone())
-        } else {
-            bail!("解密服务没有返回配置内容")
-        };
+    parse_payload_text(&decode(bytes, content_type))
+}
+
+fn parse_payload_text(content: &str) -> Result<Value> {
+    bounded::source_size(content.len() as u64)?;
+    let trimmed = content.trim_start_matches('\u{feff}').trim();
+    if CIPHER.is_match(trimmed) {
+        return parse_json_text(&hex_tag::decrypt(trimmed)?).context("2423 解密结果不是合法配置");
     }
     parse_json_text(content)
 }

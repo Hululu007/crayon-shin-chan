@@ -1,5 +1,5 @@
 @echo off
-rem 打开 TVBox 开发模式（vite dev + 热更新，改 src 立即生效）。
-rem 这也是 DSH「打开程序」插件面板里那个 ▶ 要跑的东西。
+title TVBox Rust 0.1.13 - Development
 cd /d "%~dp0"
-call npm run dev
+cargo run --locked --manifest-path native-rust/xtask/Cargo.toml -- run %*
+exit /b %errorlevel%

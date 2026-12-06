@@ -18,6 +18,17 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+fn normalize_api(input: &str) -> String {
+    let input = input.trim();
+    if input.to_ascii_lowercase().starts_with("csp_")
+        || input.starts_with("com.github.catvod.spider.")
+    {
+        input.to_owned()
+    } else {
+        normalize_url(input)
+    }
+}
+
 struct SyncSlot {
     gate: tokio::sync::Mutex<()>,
     completion: AtomicU64,
@@ -265,7 +276,7 @@ impl Sources {
                 parsed=combined;
             }else{update["kind"]=json!(if s(&source,"kind")=="file"{"file"}else{"url"});update["repos"]=Value::Null;update["raw"]=raw;}
             update["siteCount"]=json!(array(&parsed["sites"]).len());
-            update["usableSiteCount"]=json!(array(&parsed["sites"]).iter().filter(|v|s(v,"unsupported").is_empty()).count());
+            update["usableSiteCount"]=json!(array(&parsed["sites"]).iter().filter(|v|crate::catalogue::locally_supported_site(v)).count());
             update["liveCount"]=json!(array(&parsed["lives"]).len());update["parseCount"]=json!(array(&parsed["parses"]).len());
             update["lastSync"]=json!(now());update["error"]=Value::Null;update["notice"]=parsed["notice"].clone();
             Ok::<_,anyhow::Error>((parsed,update))
@@ -388,7 +399,7 @@ impl Sources {
         }
     }
     pub fn add_local(&self, input: &Value) -> Result<Value> {
-        let address = normalize_url(&s(input, "api"));
+        let address = normalize_api(&s(input, "api"));
         if address.is_empty() {
             bail!("接口地址不能为空");
         }
@@ -405,7 +416,7 @@ impl Sources {
         site["updatedAt"] = json!(now());
         self.store.update("local-sites", json!([]), |list| {
             let list = list.as_array_mut().context("手动源数据不是数组")?;
-            if list.iter().any(|v| normalize_url(&s(v, "api")) == address) {
+            if list.iter().any(|v| normalize_api(&s(v, "api")) == address) {
                 bail!("该影视源已存在");
             }
             list.push(site.clone());
@@ -423,7 +434,7 @@ impl Sources {
                 .context("影视源不存在")?;
             let address = patch
                 .get("api")
-                .map(|v| normalize_url(&crate::model::text(v)))
+                .map(|v| normalize_api(&crate::model::text(v)))
                 .unwrap_or_else(|| s(&list[index], "api"));
             if address.is_empty() {
                 bail!("接口地址不能为空");
@@ -431,7 +442,7 @@ impl Sources {
             if list
                 .iter()
                 .enumerate()
-                .any(|(i, v)| i != index && normalize_url(&s(v, "api")) == address)
+                .any(|(i, v)| i != index && normalize_api(&s(v, "api")) == address)
             {
                 bail!("该影视源已存在");
             }
@@ -515,7 +526,7 @@ impl Sources {
             .into_iter()
             .filter(|v| flag(&v["enabled"], true))
         {
-            manual_apis.insert(normalize_url(&s(&local, "api")));
+            manual_apis.insert(normalize_api(&s(&local, "api")));
             local["quickSearch"] = local["searchable"].clone();
             local["sourceId"] = json!("local");
             local["sourceName"] = json!("手动添加");
@@ -524,7 +535,7 @@ impl Sources {
         }
         for config in self.configs()? {
             for mut site in array(&config["sites"]) {
-                if manual_apis.contains(&normalize_url(&s(&site, "api"))) {
+                if manual_apis.contains(&normalize_api(&s(&site, "api"))) {
                     continue;
                 }
                 site["origin"] = json!("config");

@@ -1,6 +1,6 @@
 use axum::{Router, extract::Query, routing::get};
 use crayon_core::{
-    catalogue::Catalogue,
+    catalogue::{Catalogue, locally_supported_site},
     category::{leaves, merge_browse_pages},
     cms,
     http::match_headers,
@@ -33,6 +33,35 @@ impl Drop for Fixture {
     }
 }
 impl Fixture {
+    async fn native360() -> Self {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let app = Router::new().route("/v1/rank", get({
+            let calls = calls.clone();
+            move || {
+                let calls = calls.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    axum::Json(json!({"errno":0,"data":[{"id":"hot","title":"原生推荐","cat":4,"cover":"//images.invalid/hot.png"}]}))
+                }
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let folder = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(folder.path()).unwrap());
+        store.write("sources", &json!([{"id":"native","name":"Rust 原生","url":format!("{address}/source.json"),"enabled":true,"raw":{"sites":[{"key":"native","name":"360","api":"csp_SP360","type":3,"native":{"baseUrl":address},"ext":{"filters":{"1":[{"key":"year","name":"年份","value":[{"n":"2026","v":"2026"}]}]}}}]}}])).unwrap();
+        let catalogue = Arc::new(Catalogue::new(Arc::new(Sources::new(store).unwrap())));
+        Self {
+            address,
+            task,
+            _folder: folder,
+            catalogue,
+            calls,
+            queries: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
     async fn new() -> Self {
         let calls = Arc::new(AtomicUsize::new(0));
         let queries = Arc::new(Mutex::new(Vec::new()));
@@ -60,6 +89,74 @@ impl Fixture {
             queries,
         }
     }
+}
+
+#[test]
+fn local_support_counts_registered_protocols_without_mutating_site_flags() {
+    let cases = [
+        (
+            json!({"spiderClass":"com.github.catvod.spider.SP360","enabled":true,"searchable":false,"quickSearch":true}),
+            true,
+        ),
+        (
+            json!({"spiderClass":"com.github.catvod.spider.SP360","enabled":false}),
+            true,
+        ),
+        (
+            json!({"spiderClass":"com.github.catvod.spider.PendingFixture","enabled":true,"searchable":true,"quickSearch":false}),
+            false,
+        ),
+        (
+            json!({"spiderClass":"com.github.catvod.spider.SP360Extra","type":3,"api":"https://source.invalid/api.php"}),
+            false,
+        ),
+        (
+            json!({"spiderClass":"com.github.catvod.spider.SP360","unsupported":"invalid native options"}),
+            false,
+        ),
+        (
+            json!({"type":3,"api":"https://source.invalid/api.php"}),
+            true,
+        ),
+        (
+            json!({"type":4,"api":"http://127.0.0.1:12345/api","enabled":false}),
+            true,
+        ),
+        (json!({"type":3,"api":"javascript:alert(1)"}), false),
+        (json!({"type":3,"api":"not a URL"}), false),
+        (json!({"type":3,"api":""}), false),
+        (
+            json!({"type":2,"api":"https://source.invalid/api.php"}),
+            false,
+        ),
+        (json!({}), false),
+        (json!(null), false),
+        (json!([]), false),
+        (json!("invalid"), false),
+    ];
+    for (site, expected) in cases {
+        let original = site.clone();
+        assert_eq!(locally_supported_site(&site), expected, "{site}");
+        assert_eq!(site, original);
+    }
+}
+
+#[tokio::test]
+async fn native_spider_home_uses_declared_home_video_when_home_has_only_classes() {
+    let fixture = Fixture::native360().await;
+    let home = fixture.catalogue.home(false).await.unwrap();
+    assert_eq!(home.len(), 1);
+    assert_eq!(home[0]["items"][0]["vod_name"], "原生推荐", "{home:?}");
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn native_spider_classes_keep_declared_filter_options() {
+    let fixture = Fixture::native360().await;
+    let site = fixture.catalogue.sources.sites().unwrap().remove(0);
+    let classes = fixture.catalogue.classes(&site).await.unwrap();
+    assert_eq!(classes[0]["filters"][0]["key"], "year");
+    assert_eq!(classes[0]["filters"][0]["value"][0]["v"], "2026");
 }
 
 type SiteQueries = Arc<Mutex<Vec<(String, HashMap<String, String>)>>>;
@@ -421,6 +518,30 @@ async fn abandoning_browse_releases_pending_classification_for_next_load() {
             .unwrap()
             .iter()
             .all(|(site, query)| site != "slow" || query.get("t").is_none_or(|tid| tid != "1"))
+    );
+}
+
+#[tokio::test]
+async fn clearing_cache_while_classes_load_prevents_old_result_refill() {
+    let mut fixture = LoadingFixture::with_mode("classes", false).await;
+    let site = fixture
+        .catalogue
+        .sources
+        .sites()
+        .unwrap()
+        .into_iter()
+        .find(|site| site["key"] == "slow")
+        .unwrap();
+    let catalogue = fixture.catalogue.clone();
+    let task = tokio::spawn(async move { catalogue.classes(&site).await });
+    assert!(fixture.wait_for("slow").await);
+    fixture.catalogue.cache.clear();
+    fixture.release.add_permits(1);
+    assert_eq!(task.await.unwrap().unwrap().len(), 2);
+    assert_eq!(
+        fixture.catalogue.cache.bytes(),
+        0,
+        "cleared generation must not be refilled"
     );
 }
 

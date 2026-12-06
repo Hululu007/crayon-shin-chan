@@ -18,31 +18,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 11.25.0
+      - uses: dtolnay/rust-toolchain@stable
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: 安装依赖
-        run: pnpm install --frozen-lockfile
-
-      - name: 下载宿主编译依赖
-        run: pnpm spider:deps
-
-      - name: 编译宿主
-        run: pnpm spider:build
+      - name: 验证原生矩阵合同
+        run: cargo test --locked --manifest-path native-rust/Cargo.toml --no-default-features --example spider_live_matrix
 
       - name: 跑真实源矩阵
-        run: node scripts/spider-matrix.mjs --cases spider-tests/cases.json --out spider-reports
+        run: cargo run --locked --manifest-path native-rust/Cargo.toml --no-default-features --example spider_live_matrix -- --cases spider-tests/cases.json --out spider-reports
 
       - name: 保存矩阵报告
         if: always()

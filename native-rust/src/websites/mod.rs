@@ -1,5 +1,6 @@
 pub mod animoe;
 pub mod kankanya;
+pub mod tuxiaobei;
 
 use crate::{
     model::{merge, number, s},
@@ -15,6 +16,7 @@ use url::Url;
 enum Website {
     Kankanya,
     Animoe,
+    Tuxiaobei,
 }
 
 fn website(site: &Value) -> Option<Website> {
@@ -31,6 +33,7 @@ fn website(site: &Value) -> Option<Website> {
     match address.host_str()? {
         "www.kankanya.pro" | "kankanya.pro" => Some(Website::Kankanya),
         "animoe.org" | "www.animoe.org" => Some(Website::Animoe),
+        "tuxiaobei.com" | "www.tuxiaobei.com" => Some(Website::Tuxiaobei),
         _ => None,
     }
 }
@@ -97,6 +100,7 @@ pub async fn request(
         match adapter {
             Website::Kankanya => Box::pin(kankanya::request(sources, site, query, cancel)).await,
             Website::Animoe => Box::pin(animoe::request(sources, site, query, cancel)).await,
+            Website::Tuxiaobei => Box::pin(tuxiaobei::request(sources, site, query, cancel)).await,
         }
     };
     tokio::select! {
@@ -122,6 +126,9 @@ pub async fn resolve(
         match adapter {
             Website::Kankanya => Box::pin(kankanya::resolve(sources, site, address, cancel)).await,
             Website::Animoe => Box::pin(animoe::resolve(sources, site, address, cancel)).await,
+            Website::Tuxiaobei => {
+                Box::pin(tuxiaobei::resolve(sources, site, address, cancel)).await
+            }
         }
     };
     tokio::select! {
