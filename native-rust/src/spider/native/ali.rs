@@ -642,8 +642,7 @@ impl Ali {
     }
     async fn account_post(
         &self,
-        address: Url,
-        official_host: &str,
+        (address, official_host): (Url, &str),
         body: Value,
         share: Option<&str>,
         write: bool,
@@ -733,8 +732,7 @@ impl Ali {
         }
         let value = self
             .account_post(
-                self.user_root.join("v2/user/get")?,
-                "user.aliyundrive.com",
+                (self.user_root.join("v2/user/get")?, "user.aliyundrive.com"),
                 json!({}),
                 None,
                 false,
@@ -781,8 +779,7 @@ impl Ali {
             let body = json!({"requests":[{"body":{"drive_id":drive,"file_id":file},"headers":{"Content-Type":"application/json"},"id":"0","method":"POST","url":"/file/delete"}],"resource":"file"});
             let response = self
                 .account_post(
-                    self.root.join("adrive/v2/batch")?,
-                    "api.aliyundrive.com",
+                    (self.root.join("adrive/v2/batch")?, "api.aliyundrive.com"),
                     body,
                     None,
                     true,
@@ -823,8 +820,7 @@ impl Ali {
         let body = json!({"requests":[{"body":{"file_id":file,"share_id":share,"auto_rename":true,"to_parent_file_id":"root","to_drive_id":drive},"headers":{"Content-Type":"application/json"},"id":"0","method":"POST","url":"/file/copy"}],"resource":"file"});
         let result = self
             .account_post(
-                self.root.join("adrive/v2/batch")?,
-                "api.aliyundrive.com",
+                (self.root.join("adrive/v2/batch")?, "api.aliyundrive.com"),
                 body,
                 Some(share),
                 true,
@@ -989,8 +985,10 @@ impl Ali {
         }
         let value = if target.kind == "share" {
             self.account_post(
-                self.root.join("v2/file/get_share_link_download_url")?,
-                "api.aliyundrive.com",
+                (
+                    self.root.join("v2/file/get_share_link_download_url")?,
+                    "api.aliyundrive.com",
+                ),
                 json!({"file_id":target.file_id,"share_id":target.share_id,"expire_sec":600}),
                 Some(&target.share_id),
                 false,
