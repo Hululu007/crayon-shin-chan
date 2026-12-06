@@ -3,9 +3,9 @@
   "components": [
     {
       "name": "crayon-rust",
-      "version": "0.1.13",
+      "version": "0.1.14",
       "license": "MIT",
-      "source": "https://github.com/byqianye/crayon-shin-chan/tree/6fdf540bb97884feee22d23828f3c8a8e100ea9d",
+      "source": "https://github.com/byqianye/crayon-shin-chan/tree/v0.1.14",
       "licenseFiles": [
         "licenses/crayon-rust/LICENSE"
       ]

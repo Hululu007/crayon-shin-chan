@@ -1072,7 +1072,7 @@ dependencies = [
 
 [[package]]
 name = "crayon-rust"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "aes",
  "aes-gcm",

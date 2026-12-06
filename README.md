@@ -4,7 +4,7 @@
 
 Windows 影视聚合客户端，支持 TVBox 配置订阅。当前实现采用 **Rust 原生核心 → Rust / Dioxus 业务界面 → 播放器 bridge / WebGL 执行层**：网络、订阅、存储、源协议、弹幕调度和超分策略由 Rust 负责，JavaScript 仅用于内置播放器及其渲染执行。运行时不启动 Java、Node、Python、外部播放器或通用远程解析器。
 
-**当前版本仍为 v0.1.13，全量 Rust 重构尚未完成。** 适配器注册、契约测试通过或解析出媒体地址，都不等于全部源、全部协议分支和真实播放通过。当前代码、可重复验证方式与剩余边界见下文及 [Rust 实现文档](native-rust/README.md)。
+**当前版本为 v0.1.14，全量 Rust 重构仍在进行。** 适配器注册、契约测试通过或解析出媒体地址，都不等于全部源、全部协议分支和真实播放通过。当前代码、可重复验证方式与剩余边界见下文及 [Rust 实现文档](native-rust/README.md)。
 
 项目源自 [hgtuj5688/tvbox-desktop](https://github.com/hgtuj5688/tvbox-desktop)（MIT）。名称仅作项目代号，与《蜡笔小新》版权方无关。软件不提供、不托管影视内容，请使用合法、可信且获授权的来源。
 
@@ -37,19 +37,21 @@ Windows 影视聚合客户端，支持 TVBox 配置订阅。当前实现采用 *
 
 ## 获取、运行与迁移
 
-截至 2026-12-06，[Releases](https://github.com/byqianye/crayon-shin-chan/releases) 中既有 v0.1.13 仍是包含旧 Spider 运行时的历史包，不能视作本轮严格 Rust 重构的交付物。当前发布工作流生成并校验便携 ZIP，只上传 GitHub Actions artifacts，不创建或更新 GitHub Release。不要将相同版本号理解为二进制内容相同。
+v0.1.14 提供原生 Rust 的 Windows x64 便携 ZIP，下载见 [Releases](https://github.com/byqianye/crayon-shin-chan/releases)。v0.1.13 是包含旧 Spider 运行时的历史包。CI 发布工作流生成并校验便携 ZIP，只上传 GitHub Actions artifacts；正式 GitHub Release 另行上传校验过的资产。
 
 当前代码可在 Windows 原生构建环境中通过 [开发命令](#开发与验证) 运行。已有与目标提交对应、校验通过的 Rust portable 目录时，可手工部署：
 
 1. 退出应用，将 portable 完整解压或复制到当前用户可写的新目录，例如 `%LOCALAPPDATA%\Programs\crayon-shin-chan-native`。保留图标、许可、版本与哈希清单；GNU 目标还需同级 `WebView2Loader.dll`，MSVC 目标使用静态加载器。
 2. 系统缺少 WebView2 Runtime 时，从 [Microsoft 官网](https://developer.microsoft.com/microsoft-edge/webview2/) 安装。普通运行不需要 Rust、Node.js、Java 或 Python。
-3. 从旧安装迁移时，保留旧程序目录、卸载登记和原快捷方式，将旧 `data/` 完整复制到新目录，再新建名称明确的「蜡笔小新（Rust 原生）」快捷方式指向新 `crayon-rust.exe`。不要复制旧 JRE、`spider-host/` 或 Electron 文件作为新程序依赖。
+3. 从旧安装迁移时，保留旧程序目录与卸载登记、备份原快捷方式，将旧 `data/` 完整复制到新目录；目标已有较新数据时不要覆盖。桌面保留一个「蜡笔小新」快捷方式，指向新目录的 `crayon-rust.exe`。不要复制旧 JRE、`spider-host/` 或 Electron 文件作为新程序依赖。
 4. 启动后核对订阅、设置、收藏和观看历史。新旧版本分别使用各自的 `data/`，不要同时写同一目录；目标已有数据时先备份并处理冲突，不要覆盖较新记录。
-5. 回退时退出新程序，使用保留的旧快捷方式启动旧安装；迁移后的新记录不会自动合并回旧数据。程序尚未代码签名，Windows 可能显示发布者未知。
+5. 回退时退出新程序，从保留的旧目录启动旧程序，或恢复已备份的旧快捷方式；迁移后的新记录不会自动合并回旧数据。程序尚未代码签名，Windows 可能显示发布者未知。
 
 这是手工并行部署 / 数据迁移流程。Rust 原生安装向导、安装注册、卸载、签名与自动更新仍未完成；旧安装器的行为不能证明当前代码已具备这些能力。包内不携带用户账号、API Key、订阅、收藏或观看记录。
 
-2026-12-06 已在本机按上述流程部署 MSVC Release 到 `%LOCALAPPDATA%\Programs\crayon-shin-chan-native`，并创建独立的桌面与开始菜单快捷方式。893 个分发文件通过 Rust 工具复验；旧数据 1,481 个文件逐项 SHA256 一致后复制，旧安装与原数据保留。实际启动后首页显示 v0.1.13、2 个配置源、46 个站点及历史记录，随后正常关闭。这是该机器的安装与启动记录，不能代表完整升级矩阵或所有源播放通过。
+2026-12-06 已将 v0.1.14 MSVC Release 部署到 `%LOCALAPPDATA%\Programs\crayon-shin-chan-native`。893 个分发文件与已校验发布包逐项长度 / SHA256 一致，现有 `data/` 的 1,597 个文件与安装前最新备份一致；CLI、产品与文件版本均为 0.1.14。实际启动后首页显示 v0.1.14、2 个配置源、46 个站点及历史记录，正常关窗后应用与所属 WebView2 进程均退出。桌面仅保留一个指向本次安装的「蜡笔小新」快捷方式，回滚备份与原快捷方式副本保留。此记录不代表完整升级矩阵或所有源播放通过。
+
+此前重构阶段的 v0.1.13 独立部署、1,481 个旧数据文件复制与启动记录保留在 [Rust 实现文档](native-rust/README.md#重构阶段安装与分发工具验证v0113)，不替代本次版本的验收。
 
 默认数据目录为 exe 同级 `data/`。「设置 → 关于」可查看实际路径；`--data-dir <目录>` 优先于 `CRAYON_DATA_DIR`。旧版数据需手工复制，包括需要的本地预设文件。含账号和 AI 配置的数据目录应按私密文件保管。
 
@@ -116,7 +118,11 @@ cargo xtask run --data-dir target/dev-data
 
 `TVBox.cmd` / `TVBox-dev.cmd` 直接进入 Cargo；`TVBox-built.cmd` 仅启动已有 debug Rust 程序。开发与验收使用独立数据目录；最后一次无桌面构建可能覆盖同名 exe，UI 验收前重新构建 desktop。更多工具、WebView2 夹具、便携打包和版本校验命令见 [构建与验证](native-rust/README.md#构建与验证)。
 
-最近一轮本机门禁记录（2026-12-06）：
+本次缺陷修复后的本机门禁（2026-12-06）：desktop workspace 全 targets 75 套、1,271 项通过，core 74 套、1,169 项通过，均为 0 失败、5 项既有公网诊断显式忽略。6 项搜索 UI、6 项网盘目录 / 下载 UI 和 50 项 xtask 回归均通过，已包含在全量结果内。健康 HTTP 代理长流持续约 125 秒，跨过旧的 120 秒请求总时限。
+
+最终源码的两配置格式 / 严格 Clippy、26 项内嵌资产和发布版本校验通过；真实 WebView2 的跨段 FLV、回跳、暂停、历史续播、超分回执与 DASH revision 回归通过。
+
+重构阶段的历史本机门禁记录（2026-12-06，本次缺陷修复前）：
 
 | 检查 | 结果与范围 |
 |---|---|
