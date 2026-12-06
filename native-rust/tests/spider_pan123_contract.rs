@@ -47,6 +47,11 @@ impl Drop for Fixture {
 }
 impl Fixture {
     async fn new() -> Self {
+        let f = Self::untrusted().await;
+        f.store.allow_loopback_account_origin(&f.base).unwrap();
+        f
+    }
+    async fn untrusted() -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let state = Arc::new(Mutex::new(State::default()));
@@ -164,6 +169,27 @@ impl Fixture {
             catalogue,
         )
     }
+}
+
+#[tokio::test]
+async fn saved_account_rejects_untrusted_endpoint_before_network() {
+    let f = Fixture::untrusted().await;
+    let result = f
+        .call(
+            "detail",
+            json!({"ids":["https://www.123865.com/s/demo-share.html"],"cloudProvider":"pan123"}),
+        )
+        .await;
+    assert!(
+        f.state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .all(|call| { call.headers.get("authorization").is_none() }),
+        "saved 123 account reached a subscription endpoint"
+    );
+    assert!(result.is_err());
 }
 
 #[tokio::test]

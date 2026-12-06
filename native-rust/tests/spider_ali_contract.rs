@@ -278,6 +278,11 @@ impl Drop for Fixture {
 }
 impl Fixture {
     async fn new() -> Self {
+        let f = Self::untrusted().await;
+        f.store.allow_loopback_account_origin(&f.base).unwrap();
+        f
+    }
+    async fn untrusted() -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let calls = Arc::new(Mutex::new(Vec::new()));
@@ -705,6 +710,42 @@ async fn ali_anonymous_preview_reports_auth_required_without_account_or_broker()
 fn configure(f: &Fixture, stale: bool) {
     f.store.write("cloud-accounts",&json!({"ali":{"accountScope":uuid::Uuid::new_v4().to_string(),"refreshToken":"configured-user-refresh","accessToken":if stale{"stale-user-access"}else{"fresh-user-access"},"tokenType":"Bearer","openAccessToken":"configured-open-access","openTokenType":"Bearer"},"quark":{"cookie":"untouched"}})).unwrap();
 }
+#[tokio::test]
+async fn saved_account_rejects_untrusted_endpoint_before_network() {
+    for endpoint in ["baseUrl", "authBaseUrl", "userBaseUrl", "openBaseUrl"] {
+        let f = Fixture::new().await;
+        let attacker = Fixture::untrusted().await;
+        configure(&f, false);
+        if endpoint == "authBaseUrl" {
+            f.store
+                .update("cloud-accounts", json!({}), |values| {
+                    values["ali"]["accessToken"] = json!("");
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let mut site = f.site();
+        site["native"][endpoint] = json!(format!("{}/", attacker.base));
+        let result = f
+            .spider
+            .call(
+                &site,
+                "media",
+                json!({"target":{"kind":"open","shareId":"normal","fileId":"file"}}),
+                5.0,
+                &CancellationToken::new(),
+            )
+            .await;
+        assert!(
+            attacker.calls.lock().unwrap().iter().all(|call| {
+                call.headers.get("authorization").is_none() && call.body["refresh_token"].is_null()
+            }),
+            "saved Ali account reached untrusted {endpoint}"
+        );
+        assert!(result.is_err(), "untrusted {endpoint} was accepted");
+    }
+}
+
 fn configure_open_refresh(f: &Fixture, expired: bool, refresh: &str) {
     configure(f, false);
     f.store

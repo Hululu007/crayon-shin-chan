@@ -53,6 +53,11 @@ fn success(data: Value) -> axum::response::Response {
 }
 impl Fixture {
     async fn new() -> Self {
+        let f = Self::untrusted().await;
+        f.store.allow_loopback_account_origin(&f.base).unwrap();
+        f
+    }
+    async fn untrusted() -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let state = Arc::new(Mutex::new(State::default()));
@@ -235,6 +240,50 @@ impl Fixture {
         .await
         .unwrap_or_else(|_| panic!("fixture did not receive {path}"));
     }
+}
+
+#[tokio::test]
+async fn saved_account_rejects_untrusted_endpoint_before_network() {
+    let f = Fixture::untrusted().await;
+    let player = f.player().await;
+    let result = f
+        .call("media", json!({"target":player["nativeMedia"]}))
+        .await;
+    assert!(
+        f.state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .all(|call| { call.headers.get("authorization").is_none() }),
+        "saved Guangya account reached a subscription endpoint"
+    );
+    assert!(result.is_err());
+}
+
+#[tokio::test]
+async fn saved_account_rejects_untrusted_refresh_endpoint_before_network() {
+    let f = Fixture::new().await;
+    let attacker = Fixture::untrusted().await;
+    Accounts::new(f.store.clone()).set_primary(Provider::Guangya, r#"{"access_token":"account-private","refresh_token":"refresh-private","client_id":"own-app","expires_in":0}"#).unwrap();
+    let player = f.player().await;
+    let mut site = f.site();
+    site["native"]["guangyaAuthBaseUrl"] = json!(format!("{}/auth/", attacker.base));
+    let result = f
+        .spider
+        .call(
+            &site,
+            "media",
+            json!({"target":player["nativeMedia"]}),
+            8.0,
+            &CancellationToken::new(),
+        )
+        .await;
+    assert!(
+        attacker.state.lock().unwrap().calls.is_empty(),
+        "saved Guangya refresh token reached an untrusted endpoint"
+    );
+    assert!(result.is_err());
 }
 
 #[tokio::test]

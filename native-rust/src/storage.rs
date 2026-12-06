@@ -14,6 +14,7 @@ use unicode_normalization::UnicodeNormalization;
 pub struct Store {
     pub root: PathBuf,
     cache: Mutex<HashMap<String, Cached>>,
+    account_loopback_origins: Mutex<HashSet<String>>,
 }
 
 struct Cached {
@@ -66,7 +67,64 @@ impl Store {
         Ok(Self {
             root: root.as_ref().to_owned(),
             cache: Mutex::new(HashMap::new()),
+            account_loopback_origins: Mutex::new(HashSet::new()),
         })
+    }
+
+    /// Grants one local integration origin for this Store instance only.
+    pub fn allow_loopback_account_origin(&self, raw: &str) -> Result<()> {
+        let address = url::Url::parse(raw).context("账号本机端点无效")?;
+        if !Self::account_loopback_endpoint(&address)
+            || address.path() != "/"
+            || address.query().is_some()
+            || raw != raw.trim()
+            || raw.chars().any(char::is_control)
+        {
+            bail!("账号本机许可只接受带显式非默认端口的 HTTP 127.0.0.1 origin");
+        }
+        self.account_loopback_origins
+            .lock()
+            .map_err(|_| anyhow::anyhow!("账号端点许可锁异常"))?
+            .insert(address.origin().ascii_serialization());
+        Ok(())
+    }
+
+    fn account_loopback_endpoint(address: &url::Url) -> bool {
+        address.scheme() == "http"
+            && address.host_str() == Some("127.0.0.1")
+            && address.port().is_some_and(|port| port != 0)
+            && address.username().is_empty()
+            && address.password().is_none()
+            && address.fragment().is_none()
+    }
+
+    pub(crate) fn authorize_account_endpoint(
+        &self,
+        address: &url::Url,
+        official_hosts: &[&str],
+    ) -> Result<()> {
+        let plain = address.username().is_empty()
+            && address.password().is_none()
+            && address.fragment().is_none();
+        let official = plain
+            && address.scheme() == "https"
+            && address.port_or_known_default() == Some(443)
+            && address
+                .host_str()
+                .is_some_and(|host| official_hosts.contains(&host));
+        if official {
+            return Ok(());
+        }
+        if Self::account_loopback_endpoint(address)
+            && self
+                .account_loopback_origins
+                .lock()
+                .map_err(|_| anyhow::anyhow!("账号端点许可锁异常"))?
+                .contains(&address.origin().ascii_serialization())
+        {
+            return Ok(());
+        }
+        bail!("本机账号凭据仅允许发送至对应提供方的官方 HTTPS 443 端点");
     }
 
     fn path(&self, name: &str) -> Result<PathBuf> {
@@ -364,5 +422,110 @@ pub fn normalize_history_name(name: &str) -> String {
         name.trim().to_lowercase()
     } else {
         key
+    }
+}
+
+#[cfg(test)]
+mod account_endpoint_tests {
+    use super::*;
+    use url::Url;
+
+    #[test]
+    fn official_account_endpoints_are_exact_and_provider_scoped() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(folder.path()).unwrap();
+        for host in [
+            "api.bilibili.com",
+            "drive-pc.quark.cn",
+            "pc-api.uc.cn",
+            "api.aliyundrive.com",
+            "auth.aliyundrive.com",
+            "user.aliyundrive.com",
+            "openapi.alipan.com",
+            "open.aliyundrive.com",
+            "www.123865.com",
+            "pan.baidu.com",
+            "d.pcs.baidu.com",
+            "api.guangyapan.com",
+            "account.guangyapan.com",
+        ] {
+            for address in [
+                format!("https://{host}/"),
+                format!("https://{host}:443/api?key=value"),
+            ] {
+                store
+                    .authorize_account_endpoint(&Url::parse(&address).unwrap(), &[host])
+                    .unwrap();
+            }
+        }
+        for address in [
+            "https://api.bilibili.com.attacker.invalid/",
+            "https://api.bilibili.com:444/",
+            "http://api.bilibili.com/",
+            "https://user:password@api.bilibili.com/",
+            "https://api.bilibili.com/#fragment",
+            "https://www.bilibili.com/",
+            "https://drive-pc.quark.cn/",
+            "http://127.0.0.1:47651/",
+        ] {
+            assert!(
+                store
+                    .authorize_account_endpoint(
+                        &Url::parse(address).unwrap(),
+                        &["api.bilibili.com"]
+                    )
+                    .is_err(),
+                "{address}"
+            );
+        }
+    }
+
+    #[test]
+    fn loopback_account_grants_are_explicit_exact_and_not_persisted() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(folder.path()).unwrap();
+        let trusted = Url::parse("http://127.0.0.1:47651/api?key=value").unwrap();
+        assert!(
+            store
+                .authorize_account_endpoint(&trusted, &["api.bilibili.com"])
+                .is_err()
+        );
+        store
+            .allow_loopback_account_origin("http://127.0.0.1:47651")
+            .unwrap();
+        store
+            .authorize_account_endpoint(&trusted, &["api.bilibili.com"])
+            .unwrap();
+        assert!(
+            store
+                .authorize_account_endpoint(
+                    &Url::parse("http://127.0.0.1:47652/api").unwrap(),
+                    &["api.bilibili.com"]
+                )
+                .is_err()
+        );
+        for raw in [
+            "http://localhost:47651",
+            "http://127.0.0.2:47651",
+            "http://[::1]:47651",
+            "https://127.0.0.1:47651",
+            "http://127.0.0.1",
+            "http://127.0.0.1:80",
+            "http://127.0.0.1:0",
+            "http://127.0.0.1:47651/path",
+            "http://127.0.0.1:47651/?key=value",
+            "http://127.0.0.1:47651/#fragment",
+            "http://user:password@127.0.0.1:47651",
+            "https://api.bilibili.com",
+        ] {
+            assert!(store.allow_loopback_account_origin(raw).is_err(), "{raw}");
+        }
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
+        let reopened = Store::open(folder.path()).unwrap();
+        assert!(
+            reopened
+                .authorize_account_endpoint(&trusted, &["api.bilibili.com"])
+                .is_err()
+        );
     }
 }

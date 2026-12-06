@@ -567,6 +567,12 @@ impl Ali {
             return Ok(account);
         }
         let mut refresh = field(&account, "refreshToken")?;
+        if !refresh.is_empty() {
+            self.store.authorize_account_endpoint(
+                &self.auth_root.join("v2/account/token")?,
+                &["auth.aliyundrive.com"],
+            )?;
+        }
         if refresh.is_empty() {
             refresh = self.ext.clone();
         }
@@ -637,12 +643,15 @@ impl Ali {
     async fn account_post(
         &self,
         address: Url,
+        official_host: &str,
         body: Value,
         share: Option<&str>,
         write: bool,
         scope: &str,
         request: &mut Request<'_>,
     ) -> Result<Value> {
+        self.store
+            .authorize_account_endpoint(&address, &[official_host])?;
         let mut retried = false;
         loop {
             let account = self.user(false, scope, request).await?;
@@ -691,13 +700,18 @@ impl Ali {
         scope: &str,
         request: &mut Request<'_>,
     ) -> Result<Value> {
+        let address = self.open_root.join(path)?;
+        self.store.authorize_account_endpoint(
+            &address,
+            &["openapi.alipan.com", "open.aliyundrive.com"],
+        )?;
         let mut retried = false;
         loop {
             let account = self.open_account(false, scope, request).await?;
             let mut headers = Self::headers();
             Self::authorize(&mut headers, &account, true)?;
             let (status, value) =
-                Self::post(self.open_root.join(path)?, headers, body.clone(), request).await?;
+                Self::post(address.clone(), headers, body.clone(), request).await?;
             if status == 401 && !retried {
                 retried = true;
                 self.open_account(true, scope, request).await?;
@@ -720,6 +734,7 @@ impl Ali {
         let value = self
             .account_post(
                 self.user_root.join("v2/user/get")?,
+                "user.aliyundrive.com",
                 json!({}),
                 None,
                 false,
@@ -767,6 +782,7 @@ impl Ali {
             let response = self
                 .account_post(
                     self.root.join("adrive/v2/batch")?,
+                    "api.aliyundrive.com",
                     body,
                     None,
                     true,
@@ -808,6 +824,7 @@ impl Ali {
         let result = self
             .account_post(
                 self.root.join("adrive/v2/batch")?,
+                "api.aliyundrive.com",
                 body,
                 Some(share),
                 true,
@@ -973,6 +990,7 @@ impl Ali {
         let value = if target.kind == "share" {
             self.account_post(
                 self.root.join("v2/file/get_share_link_download_url")?,
+                "api.aliyundrive.com",
                 json!({"file_id":target.file_id,"share_id":target.share_id,"expire_sec":600}),
                 Some(&target.share_id),
                 false,

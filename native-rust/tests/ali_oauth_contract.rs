@@ -40,6 +40,11 @@ struct Fixture {
 }
 impl Fixture {
     async fn new(delay: Duration, status: StatusCode, omit_refresh: bool) -> Self {
+        let f = Self::untrusted(delay, status, omit_refresh).await;
+        f.store.allow_loopback_account_origin(&f.endpoint).unwrap();
+        f
+    }
+    async fn untrusted(delay: Duration, status: StatusCode, omit_refresh: bool) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(folder.path()).unwrap());
         let callback = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -170,6 +175,22 @@ async fn upstream(
         return axum::Json(response).into_response();
     }
     StatusCode::NOT_FOUND.into_response()
+}
+
+#[tokio::test]
+async fn saved_account_rejects_untrusted_endpoint_before_network() {
+    let f = Fixture::untrusted(Duration::ZERO, StatusCode::OK, false).await;
+    if let Ok(oauth) =
+        AliOauth::with_endpoint(f.store.clone(), &f.endpoint, Duration::from_secs(30))
+    {
+        let result = oauth.refresh(&CancellationToken::new()).await;
+        assert!(
+            f.data.calls.lock().unwrap().is_empty(),
+            "saved Open refresh token reached an untrusted endpoint"
+        );
+        assert!(result.is_err());
+    }
+    assert!(f.data.calls.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

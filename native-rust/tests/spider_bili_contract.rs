@@ -37,6 +37,14 @@ impl Drop for Fixture {
 }
 impl Fixture {
     async fn new() -> Self {
+        let f = Self::untrusted().await;
+        f.spider
+            .store
+            .allow_loopback_account_origin(&f.base)
+            .unwrap();
+        f
+    }
+    async fn untrusted() -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let calls = Arc::new(Mutex::new(Vec::new()));
@@ -102,6 +110,24 @@ fn card() -> Value {
 fn play() -> Value {
     let media = |id, kind, codec| json!({"id":id,"baseUrl":format!("https://upos.bilivideo.com/{kind}.m4s?sig=a%2Fb&token=fixture"),"bandwidth":300000,"mimeType":format!("{kind}/mp4"),"codecs":codec,"width":1280,"height":720,"frameRate":"30","sar":"1:1","startWithSap":1,"SegmentBase":{"indexRange":"100-199","Initialization":"0-99"}});
     json!({"code":0,"data":{"quality":32,"accept_quality":[80,32,16],"accept_description":["1080P","480P","360P"],"dash":{"duration":125,"minBufferTime":1.5,"video":[media(32,"video","avc1.64001f")],"audio":[media(30280,"audio","mp4a.40.2")]}}})
+}
+
+#[tokio::test]
+async fn saved_account_rejects_untrusted_endpoint_before_network() {
+    let f = Fixture::untrusted().await;
+    Accounts::new(f.spider.store.clone())
+        .set_primary(Provider::Bili, "SESSDATA=private-saved-account")
+        .unwrap();
+    let result = f.call("homeVideo", json!({})).await;
+    assert!(
+        f.calls.lock().unwrap().iter().all(|(_, _, headers)| {
+            headers
+                .get("cookie")
+                .is_none_or(|value| !value.to_str().unwrap().contains("private-saved-account"))
+        }),
+        "saved Bili account reached a subscription endpoint"
+    );
+    assert!(result.is_err());
 }
 
 #[tokio::test]
@@ -852,6 +878,7 @@ async fn assert_dash_proxy_pipeline(saved_account: bool) {
     let store = Arc::new(Store::open(folder.path()).unwrap());
     let mut configured = json!({"key":"bili","name":"Bili fixture","type":3,"api":"csp_Bili","ext":{"cookie":"session=api-only","type":"fixture"},"header":{"Cookie":"session=source-only","Authorization":"Bearer source-only"},"native":{"baseUrl":fixture.base}});
     if saved_account {
+        store.allow_loopback_account_origin(&fixture.base).unwrap();
         Accounts::new(store.clone())
             .set_primary(Provider::Bili, "SESSDATA=saved-only-private")
             .unwrap();
@@ -1060,7 +1087,7 @@ async fn bili_reads_saved_account_each_call_and_clear_restores_anonymous_identit
 
 #[tokio::test]
 async fn bili_saved_account_does_not_override_explicit_source_cookie() {
-    let f = Fixture::new().await;
+    let f = Fixture::untrusted().await;
     Accounts::new(f.spider.store.clone())
         .set_primary(Provider::Bili, "session=saved-private")
         .unwrap();

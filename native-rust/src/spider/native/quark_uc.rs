@@ -171,6 +171,7 @@ impl std::error::Error for PlaylistStatus {}
 
 pub(super) struct QuarkUc {
     roots: [Url; 2],
+    store: Arc<Store>,
     accounts: Accounts,
     state: Mutex<State>,
     account_lock: Mutex<()>,
@@ -445,7 +446,8 @@ impl QuarkUc {
                 root("quarkBaseUrl", "https://drive-pc.quark.cn/1/clouddrive/")?,
                 root("ucBaseUrl", "https://pc-api.uc.cn/1/clouddrive/")?,
             ],
-            accounts: Accounts::new(store),
+            accounts: Accounts::new(store.clone()),
+            store,
             state: Mutex::new(State::default()),
             account_lock: Mutex::new(()),
         })
@@ -520,6 +522,12 @@ impl QuarkUc {
         }
         let mut headers = Self::headers(cloud);
         if !cookie.is_empty() {
+            let host = if cloud == Cloud::Quark {
+                "drive-pc.quark.cn"
+            } else {
+                "pc-api.uc.cn"
+            };
+            self.store.authorize_account_endpoint(&address, &[host])?;
             headers["Cookie"] = json!(cookie);
         }
         let packet = body
@@ -1692,6 +1700,7 @@ mod catalog_contract {
             let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
             let folder = tempfile::tempdir().unwrap();
             let store = Arc::new(Store::open(folder.path()).unwrap());
+            store.allow_loopback_account_origin(&base).unwrap();
             let site = json!({"spiderClass":"com.github.catvod.spider.WangPan","native":{"quarkBaseUrl":format!("{base}/quark/"),"ucBaseUrl":format!("{base}/uc/")},"header":{"Cookie":"site-private","Authorization":"site-private"}});
             let cloud = QuarkUc::new(&site, store.clone()).unwrap();
             Self {

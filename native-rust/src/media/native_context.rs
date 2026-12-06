@@ -1757,6 +1757,7 @@ mod tests {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let folder = tempfile::tempdir().unwrap();
         let store = Arc::new(crate::storage::Store::open(folder.path()).unwrap());
+        store.allow_loopback_account_origin(&base).unwrap();
         let accounts = Accounts::new(store.clone());
         let sources = Arc::new(crate::sources::Sources::new(store.clone()).unwrap());
         let catalogue = Arc::new(Catalogue::new(sources));

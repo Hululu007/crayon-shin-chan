@@ -84,6 +84,10 @@ impl Bili {
             String::new()
         };
         let cookie = if !saved_cookie.is_empty() {
+            request
+                .store
+                .context("Bili 本机账号存储不可用")?
+                .authorize_account_endpoint(&self.base, &["api.bilibili.com"])?;
             saved_cookie
         } else if remote || (raw.is_empty() && !site_cookie) {
             let mut cached = self.cookie_cache.lock().await;

@@ -80,6 +80,7 @@ struct State {
 pub(super) struct Guangya {
     root: Url,
     account_root: Url,
+    store: Arc<Store>,
     accounts: Accounts,
     state: Mutex<State>,
     writes: Mutex<()>,
@@ -244,7 +245,8 @@ impl Guangya {
                 "https://account.guangyapan.com/v1/",
                 "account.guangyapan.com",
             )?,
-            accounts: Accounts::new(store),
+            accounts: Accounts::new(store.clone()),
+            store,
             state: Mutex::new(State::default()),
             writes: Mutex::new(()),
             tokens: Mutex::new(()),
@@ -431,7 +433,10 @@ impl Guangya {
             !auth.client.is_empty(),
             "光鸭刷新需要用户自有应用client_id；不会使用归档内置应用"
         );
-        let (status,bytes,_)=Self::send(self.account_root.join("auth/token")?,json!({"User-Agent":UA,"Accept":"application/json"}),Some(json!({"client_id":auth.client,"grant_type":"refresh_token","refresh_token":auth.refresh})),MAX_RESPONSE_BYTES,false,request).await?;
+        let address = self.account_root.join("auth/token")?;
+        self.store
+            .authorize_account_endpoint(&address, &["account.guangyapan.com"])?;
+        let (status,bytes,_)=Self::send(address,json!({"User-Agent":UA,"Accept":"application/json"}),Some(json!({"client_id":auth.client,"grant_type":"refresh_token","refresh_token":auth.refresh})),MAX_RESPONSE_BYTES,false,request).await?;
         self.assert_auth(auth)?;
         anyhow::ensure!(status == 200, "光鸭OAuth刷新HTTP {status}");
         let value: Value = serde_json::from_slice(&bytes).context("光鸭OAuth响应JSON无效")?;
@@ -480,6 +485,11 @@ impl Guangya {
         read: bool,
         request: &mut Request<'_>,
     ) -> Result<Value> {
+        let address = self.root.join(endpoint)?;
+        if authorized {
+            self.store
+                .authorize_account_endpoint(&address, &["api.guangyapan.com"])?;
+        }
         let mut refreshed = authorized && auth.expires.is_some_and(|v| v <= now() + 30_000);
         if refreshed {
             self.refresh(auth, request).await?;
@@ -491,7 +501,7 @@ impl Guangya {
                 headers["Authorization"] = json!(format!("Bearer {}", auth.access));
             }
             let (status, bytes, _) = Self::send(
-                self.root.join(endpoint)?,
+                address.clone(),
                 headers,
                 Some(body.clone()),
                 MAX_RESPONSE_BYTES,

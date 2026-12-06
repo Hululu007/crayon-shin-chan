@@ -30,6 +30,7 @@ const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (
 pub(super) struct Pan123 {
     root: Url,
     web: Url,
+    store: Arc<Store>,
     accounts: Accounts,
     state: Mutex<State>,
     calls: Mutex<()>,
@@ -225,7 +226,8 @@ impl Pan123 {
         Ok(Self {
             root: base_url(site, "pan123BaseUrl", DEFAULT_ROOT)?,
             web: base_url(site, "pan123WebBaseUrl", WEB_ROOT)?,
-            accounts: Accounts::new(store),
+            accounts: Accounts::new(store.clone()),
+            store,
             state: Mutex::new(State::default()),
             calls: Mutex::new(()),
         })
@@ -271,6 +273,8 @@ impl Pan123 {
         headers["platform"] = json!("web");
         headers["App-Version"] = json!(APP_VERSION);
         if !token.is_empty() {
+            self.store
+                .authorize_account_endpoint(&address, &["www.123865.com"])?;
             headers["Authorization"] = json!(format!("Bearer {token}"));
         }
         let packet = body
@@ -622,6 +626,7 @@ mod tests {
             let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
             let folder = tempfile::tempdir().unwrap();
             let store = Arc::new(Store::open(folder.path()).unwrap());
+            store.allow_loopback_account_origin(&base).unwrap();
             let accounts = Accounts::new(store.clone());
             accounts
                 .set_primary(Provider::Pan123, "first-account")

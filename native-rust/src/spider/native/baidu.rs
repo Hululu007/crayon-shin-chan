@@ -83,6 +83,7 @@ struct State {
 pub(super) struct Baidu {
     root: Url,
     pcs: Url,
+    store: Arc<Store>,
     accounts: Accounts,
     state: Mutex<State>,
     writes: Mutex<()>,
@@ -253,7 +254,8 @@ impl Baidu {
                 "https://d.pcs.baidu.com/",
                 "d.pcs.baidu.com",
             )?,
-            accounts: Accounts::new(store),
+            accounts: Accounts::new(store.clone()),
+            store,
             state: Mutex::new(State::default()),
             writes: Mutex::new(()),
         })
@@ -396,6 +398,10 @@ impl Baidu {
         self.assert_auth(auth)?;
         let mut address = self.root.join(endpoint)?;
         address.query_pairs_mut().extend_pairs(query);
+        if !auth.cookie.is_empty() {
+            self.store
+                .authorize_account_endpoint(&address, &["pan.baidu.com"])?;
+        }
         let mut headers = json!({"User-Agent":UA,"Accept":"application/json;charset=UTF-8","Referer":"https://pan.baidu.com/"});
         let mut cookie = auth.cookie.clone();
         if !share_token.is_empty() {
@@ -954,6 +960,8 @@ impl Baidu {
             ("use", "0".into()),
         ]);
         let mut headers = Self::headers();
+        self.store
+            .authorize_account_endpoint(&address, &["d.pcs.baidu.com"])?;
         headers["Cookie"] = json!(auth.cookie);
         self.assert_auth(auth)?;
         let (status, bytes, _) = Self::send(

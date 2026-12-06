@@ -95,7 +95,7 @@ impl AliOauth {
     pub fn new(store: Arc<Store>) -> Result<Self> {
         Self::with_endpoint(store, ENDPOINT, TTL)
     }
-    /// Endpoint overrides are restricted to official hosts or local fixtures.
+    /// Local endpoint overrides require an explicit process-local Store grant.
     pub fn with_endpoint(store: Arc<Store>, endpoint: &str, ttl: Duration) -> Result<Self> {
         let endpoint = Url::parse(endpoint).context("Ali Open 授权端点无效")?;
         ensure!(
@@ -115,6 +115,10 @@ impl AliOauth {
                         && endpoint.port().is_some())),
             "Ali Open 授权仅允许官方端点或本机测试端点"
         );
+        store.authorize_account_endpoint(
+            &endpoint,
+            &["openapi.alipan.com", "open.aliyundrive.com"],
+        )?;
         ensure!(!ttl.is_zero() && ttl <= TTL, "Ali 授权会话时限无效");
         Ok(Self {
             store,
@@ -347,6 +351,10 @@ impl AliOauth {
         body: Option<Value>,
         cancel: &CancellationToken,
     ) -> Result<Value> {
+        self.store.authorize_account_endpoint(
+            &address,
+            &["openapi.alipan.com", "open.aliyundrive.com"],
+        )?;
         let operation = async {
             let mut request = self
                 .client

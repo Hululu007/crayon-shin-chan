@@ -51,6 +51,11 @@ impl Drop for Fixture {
 }
 impl Fixture {
     async fn new() -> Self {
+        let f = Self::untrusted().await;
+        f.store.allow_loopback_account_origin(&f.base).unwrap();
+        f
+    }
+    async fn untrusted() -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let state = Arc::new(Mutex::new(State::default()));
@@ -170,6 +175,30 @@ impl Fixture {
             .unwrap();
         let id = line.split('#').next().unwrap().split_once('$').unwrap().1;
         self.call("player",json!({"id":id,"flag":if preview {if provider=="quark"{"夸克预览"}else{"UC预览"}}else if provider=="quark"{"夸克原画"}else{"UC原画"},"cloudProvider":provider})).await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn saved_account_rejects_untrusted_endpoint_before_network() {
+    for provider in ["quark", "uc"] {
+        let f = Fixture::untrusted().await;
+        let share = if provider == "quark" {
+            "https://pan.quark.cn/s/share"
+        } else {
+            "https://drive.uc.cn/s/share"
+        };
+        let result = f
+            .call("detail", json!({"ids":[share],"cloudProvider":provider}))
+            .await;
+        assert!(
+            f.state.lock().unwrap().calls.iter().all(|call| {
+                call.headers
+                    .get("cookie")
+                    .is_none_or(|value| !value.to_str().unwrap().contains("-private"))
+            }),
+            "saved {provider} account reached a subscription endpoint"
+        );
+        assert!(result.is_err());
     }
 }
 

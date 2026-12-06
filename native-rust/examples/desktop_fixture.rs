@@ -1226,6 +1226,7 @@ fn main() -> Result<()> {
             .await
     });
     let store = Arc::new(Store::open(temporary.path())?);
+    store.allow_loopback_account_origin(&base)?;
     Accounts::new(store.clone())
         .set_primary(Provider::Quark, "__pus=local-desktop-fixture-only")?;
     store.save_settings(

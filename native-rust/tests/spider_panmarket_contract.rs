@@ -136,6 +136,7 @@ impl Fixture {
         let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let folder = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(folder.path()).unwrap());
+        store.allow_loopback_account_origin(&base).unwrap();
         let accounts = Accounts::new(store.clone());
         accounts
             .set_primary(Provider::Quark, "__pus=quark-private")
