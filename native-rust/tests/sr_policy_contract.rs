@@ -347,6 +347,7 @@ fn reset_keeps_mode_and_snapshot_is_owned() {
     h.run(40, |_| {});
     let mut copy = h.policy.snapshot();
     copy.tier = Tier::High;
+    assert_eq!(copy.tier, Tier::High);
     assert_eq!(h.policy.snapshot().tier, Tier::Balanced);
     let state = h.policy.reset();
     assert_eq!(state.mode, Mode::Balanced);
