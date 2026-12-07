@@ -345,8 +345,7 @@ async fn media_refresh_relocates_known_hls_children_and_never_leaks_cookie_to_cd
         state
             .calls
             .iter()
-            .filter(|c| c.path.ends_with("/file/v2/play"))
-            .next_back()
+            .rfind(|c| c.path.ends_with("/file/v2/play"))
             .unwrap()
             .headers["cookie"]
             .to_str()

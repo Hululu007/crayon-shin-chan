@@ -263,6 +263,8 @@ v0.1.14 发布后，云端 Rust / Clippy 1.100 的 `chunks_exact_to_as_chunks` �
 
 完整兼容补丁已在本机 Rust 1.90 再次通过两配置 fmt / 全 targets 严格 Clippy，core 74 套测试 1,169 项通过、desktop 75 套测试 1,271 项通过，均为 0 失败、5 项既有公网诊断忽略；26 项资产检查与现有 v0.1.14 的 release verify 再次报告 `[PASS]`。没有新增忽略项，也未修改依赖或工作流以规避检查。
 
+后续云端检查还要求 Quark / UC 合同断言以 `rfind` 替代 `filter(...).next_back()`；该调整保持查找最后一条播放请求的语义。workspace fmt、该测试目标在 desktop / core 两配置的严格 Clippy 与各 12 项合同测试均通过，0 失败、0 忽略。
+
 已发布的 v0.1.14 标签、分发资产与本机安装保持不变；`main` 的兼容补丁只调整等价的数组分组和排序表达式，不增加功能或改变协议。后续 CI 与手动 artifacts 工作流验证包含完整兼容补丁的 `main`；此记录不预先声明云端成功，也不把手动 artifacts 当作覆盖已发布 Release 的操作。
 
 ### 重构阶段门禁（本次修复前）
