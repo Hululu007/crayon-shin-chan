@@ -255,6 +255,12 @@ MSVC Release 构建、release package 与 release verify 均退出 0 并报告 `
 
 Windows GUI 子系统程序的 CLI 验收需重定向输出并显式等待进程退出后读取退出码；不直接依赖 PowerShell 调用 GUI exe 后的 `$LASTEXITCODE`。本轮安装校验按此方式实际读回版本。
 
+### 发布后构建工具兼容修复（2026-12-07）
+
+v0.1.14 发布后，云端 Rust / Clippy 1.100 的 `chunks_exact_to_as_chunks` 新检查使原发布提交的 CI 与标签 artifacts 工作流失败；本机 Rust 1.90 未包含该 lint。`main` 对 PE 版本资源的 UTF-16 解码改用等价的 `as_chunks::<2>()` 定长数组 API，保留原有偶数字节与边界检查，没有增加 lint 豁免或跳过门禁。
+
+该工具调整已在本机 Rust 1.90 通过 workspace fmt、xtask 全 targets 严格 Clippy、50 项 xtask 测试及现有 v0.1.14 分发包的 release verify。此记录不预先声明后续云端运行成功；已发布的 v0.1.14 标签、应用代码、分发资产与本机安装保持不变，后续 CI 与手动 artifacts 工作流验证包含工具修复的 `main`。
+
 ### 重构阶段门禁（本次修复前）
 
 以下是此前已执行并观察到的本机记录，不替代上方本次缺陷修复后的结果，也不等于对应 GitHub Actions 或正式 Release 已通过。

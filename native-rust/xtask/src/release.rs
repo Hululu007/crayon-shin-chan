@@ -716,8 +716,10 @@ fn verify_version_resource(bytes: &[u8], version: &str) -> Result<()> {
                 );
                 let words: Vec<_> = value
                     .value
-                    .chunks_exact(2)
-                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|pair| u16::from_le_bytes(*pair))
                     .collect();
                 ensure!(
                     String::from_utf16(&words)?.strip_suffix('\0') == Some(version),
