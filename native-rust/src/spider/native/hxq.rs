@@ -360,7 +360,7 @@ fn local_page(items: &[Vod], page: usize, limit: usize) -> Value {
     )
 }
 fn sort_updated(items: &mut [Vod]) {
-    items.sort_by(|a, b| b.updated.cmp(&a.updated));
+    items.sort_by_key(|item| std::cmp::Reverse(item.updated));
 }
 fn merge_items(groups: Vec<Vec<Vod>>) -> Result<Vec<Vod>> {
     let mut positions = HashMap::<String, usize>::new();

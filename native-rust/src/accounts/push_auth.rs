@@ -244,7 +244,7 @@ impl Session {
             return false;
         }
         let mut decoded = [0_u8; 32];
-        for (index, pair) in token.as_bytes().chunks_exact(2).enumerate() {
+        for (index, pair) in token.as_bytes().as_chunks::<2>().0.iter().enumerate() {
             let (Some(high), Some(low)) = (hex(pair[0]), hex(pair[1])) else {
                 return false;
             };

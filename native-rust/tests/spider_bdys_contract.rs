@@ -65,11 +65,13 @@ impl Call {
         );
         let mut encrypted = hex
             .as_bytes()
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect::<Vec<_>>();
         assert_eq!(encrypted.len() % 16, 0);
-        for block in encrypted.chunks_exact_mut(16) {
+        for block in encrypted.as_chunks_mut::<16>().0 {
             cipher.decrypt_block(block.into());
         }
         let padding = *encrypted.last().unwrap() as usize;

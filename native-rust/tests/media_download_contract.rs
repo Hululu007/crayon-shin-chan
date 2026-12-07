@@ -218,7 +218,7 @@ async fn thunder_raw_and_spider_handoffs_preserve_bytes_range_and_head_locally()
     }
     let requests = fixture.state.requests.lock().unwrap();
     assert_eq!(requests.len(), 6, "{requests:?}");
-    for chunk in requests.chunks_exact(3) {
+    for chunk in requests.as_chunks::<3>().0 {
         assert!(
             chunk
                 .iter()

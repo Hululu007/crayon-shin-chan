@@ -50,7 +50,9 @@ pub(super) fn unhex(raw: &str) -> Result<Vec<u8>> {
         bail!("Gz360 十六进制密文无效");
     }
     raw.as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             u8::from_str_radix(std::str::from_utf8(pair).expect("ASCII hex"), 16)
                 .context("Gz360 密文无效")
@@ -179,10 +181,10 @@ fn sha1(bytes: &[u8]) -> [u8; 20] {
         0x10325476,
         0xC3D2E1F0,
     ];
-    for block in data.chunks_exact(64) {
+    for block in data.as_chunks::<64>().0 {
         let mut words = [0u32; 80];
-        for (i, w) in block.chunks_exact(4).enumerate() {
-            words[i] = u32::from_be_bytes(w.try_into().expect("SHA-1 word"));
+        for (i, w) in block.as_chunks::<4>().0.iter().enumerate() {
+            words[i] = u32::from_be_bytes(*w);
         }
         for i in 16..80 {
             words[i] = (words[i - 3] ^ words[i - 8] ^ words[i - 14] ^ words[i - 16]).rotate_left(1);
@@ -212,7 +214,7 @@ fn sha1(bytes: &[u8]) -> [u8; 20] {
         }
     }
     let mut result = [0u8; 20];
-    for (chunk, word) in result.chunks_exact_mut(4).zip(state) {
+    for (chunk, word) in result.as_chunks_mut::<4>().0.iter_mut().zip(state) {
         chunk.copy_from_slice(&word.to_be_bytes());
     }
     result

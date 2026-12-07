@@ -255,11 +255,15 @@ MSVC Release 构建、release package 与 release verify 均退出 0 并报告 `
 
 Windows GUI 子系统程序的 CLI 验收需重定向输出并显式等待进程退出后读取退出码；不直接依赖 PowerShell 调用 GUI exe 后的 `$LASTEXITCODE`。本轮安装校验按此方式实际读回版本。
 
-### 发布后构建工具兼容修复（2026-12-07）
+### 发布后 Rust 1.100 构建兼容修复（2026-12-07）
 
 v0.1.14 发布后，云端 Rust / Clippy 1.100 的 `chunks_exact_to_as_chunks` 新检查使原发布提交的 CI 与标签 artifacts 工作流失败；本机 Rust 1.90 未包含该 lint。`main` 对 PE 版本资源的 UTF-16 解码改用等价的 `as_chunks::<2>()` 定长数组 API，保留原有偶数字节与边界检查，没有增加 lint 豁免或跳过门禁。
 
-该工具调整已在本机 Rust 1.90 通过 workspace fmt、xtask 全 targets 严格 Clippy、50 项 xtask 测试及现有 v0.1.14 分发包的 release verify。此记录不预先声明后续云端运行成功；已发布的 v0.1.14 标签、应用代码、分发资产与本机安装保持不变，后续 CI 与手动 artifacts 工作流验证包含工具修复的 `main`。
+首个工具调整已在本机 Rust 1.90 通过 workspace fmt、xtask 全 targets 严格 Clippy、50 项 xtask 测试及现有 v0.1.14 分发包的 release verify。随后云端应用目标继续报告相同分组 lint，以及 Hxq 的 `unnecessary_sort_by`；三个子代理分模块复核并等价替换其余固定分组与测试夹具，排序改为稳定的 `sort_by_key(Reverse(updated))`，保留相同时间项的原顺序。
+
+完整兼容补丁已在本机 Rust 1.90 再次通过两配置 fmt / 全 targets 严格 Clippy，core 74 套测试 1,169 项通过、desktop 75 套测试 1,271 项通过，均为 0 失败、5 项既有公网诊断忽略；26 项资产检查与现有 v0.1.14 的 release verify 再次报告 `[PASS]`。没有新增忽略项，也未修改依赖或工作流以规避检查。
+
+已发布的 v0.1.14 标签、分发资产与本机安装保持不变；`main` 的兼容补丁只调整等价的数组分组和排序表达式，不增加功能或改变协议。后续 CI 与手动 artifacts 工作流验证包含完整兼容补丁的 `main`；此记录不预先声明云端成功，也不把手动 artifacts 当作覆盖已发布 Release 的操作。
 
 ### 重构阶段门禁（本次修复前）
 

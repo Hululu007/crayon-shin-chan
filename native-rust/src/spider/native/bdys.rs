@@ -477,7 +477,7 @@ impl Bdys {
         let padding = 16 - message.len() % 16;
         let mut data = message.into_bytes();
         data.extend(std::iter::repeat_n(padding as u8, padding));
-        for block in data.chunks_exact_mut(16) {
+        for block in data.as_chunks_mut::<16>().0 {
             cipher.encrypt_block(block.into());
         }
         Ok(data.iter().map(|byte| format!("{byte:02X}")).collect())

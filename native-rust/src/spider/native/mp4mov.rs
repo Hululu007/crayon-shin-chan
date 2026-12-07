@@ -88,7 +88,7 @@ fn search_token(seconds: &str) -> Result<String> {
     let mut bytes = seconds.as_bytes().to_vec();
     bytes.resize(bytes.len() + pad, pad as u8);
     let cipher = aes::Aes128::new_from_slice(SEARCH_KEY).context("Mp4Mov AES 初始化失败")?;
-    for block in bytes.chunks_exact_mut(16) {
+    for block in bytes.as_chunks_mut::<16>().0 {
         cipher.encrypt_block(block.into());
     }
     Ok(STANDARD.encode(bytes))

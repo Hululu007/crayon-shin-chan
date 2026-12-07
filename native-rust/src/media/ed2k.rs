@@ -968,10 +968,7 @@ impl Peer {
         let hashes = if count == 0 && link.length < PART_SIZE as u64 {
             vec![link.hash]
         } else {
-            payload[18..]
-                .chunks_exact(16)
-                .map(|part| part.try_into().expect("hash width"))
-                .collect()
+            payload[18..].as_chunks::<16>().0.to_vec()
         };
         validate_hashset(link.length, link.hash, &hashes)?;
         ensure!(
@@ -1168,7 +1165,7 @@ async fn discover(
             "native_protocol: eD2k server 源响应无效"
         );
         let mut endpoints = Vec::new();
-        for value in body[17..].chunks_exact(6) {
+        for value in body[17..].as_chunks::<6>().0 {
             let id = u32::from_le_bytes(value[..4].try_into()?);
             let port = u16::from_le_bytes(value[4..].try_into()?);
             if id < 0x01000000 || port == 0 {
@@ -1210,8 +1207,8 @@ fn md4(input: &[u8]) -> [u8; 16] {
             block[56..].copy_from_slice(&((input.len() as u64).wrapping_mul(8)).to_le_bytes());
         }
         let mut words = [0u32; 16];
-        for (word, bytes) in words.iter_mut().zip(block.chunks_exact(4)) {
-            *word = u32::from_le_bytes(bytes.try_into().expect("word width"));
+        for (word, bytes) in words.iter_mut().zip(block.as_chunks::<4>().0) {
+            *word = u32::from_le_bytes(*bytes);
         }
         let mut registers = state;
         for round in 0..3 {
@@ -1250,7 +1247,7 @@ fn md4(input: &[u8]) -> [u8; 16] {
         }
     }
     let mut digest = [0; 16];
-    for (output, word) in digest.chunks_exact_mut(4).zip(state) {
+    for (output, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(state) {
         output.copy_from_slice(&word.to_le_bytes());
     }
     digest

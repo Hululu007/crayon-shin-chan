@@ -651,7 +651,7 @@ fn ecb(data: &[u8], key: &[u8], encrypt: bool) -> Result<Vec<u8>> {
     macro_rules! crypt {
         ($cipher:ty) => {{
             let cipher = <$cipher>::new_from_slice(key).expect("validated AES key");
-            for block in out.chunks_exact_mut(16) {
+            for block in out.as_chunks_mut::<16>().0 {
                 let block = aes::Block::from_mut_slice(block);
                 if encrypt {
                     cipher.encrypt_block(block);
@@ -922,7 +922,9 @@ mod tests {
         let hex = |value: &str| {
             value
                 .as_bytes()
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
                 .collect::<Vec<_>>()
         };

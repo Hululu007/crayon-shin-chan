@@ -1378,7 +1378,7 @@ impl Aac {
             "AAC AudioSpecificConfig 长度无效"
         );
         let mut config = Vec::new();
-        for bytes in encoded.as_bytes().chunks_exact(2) {
+        for bytes in encoded.as_bytes().as_chunks::<2>().0 {
             let high =
                 hex(bytes[0]).ok_or_else(|| anyhow::anyhow!("AAC AudioSpecificConfig 编码无效"))?;
             let low =
@@ -1727,7 +1727,9 @@ impl Track {
                     }
                     if self.ssrc.is_some_and(|ssrc| {
                         packet[4..base]
-                            .chunks_exact(4)
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
                             .any(|bytes| read_u32(bytes) == ssrc)
                     }) {
                         self.ended = true;

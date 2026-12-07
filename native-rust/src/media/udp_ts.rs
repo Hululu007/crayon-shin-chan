@@ -334,7 +334,7 @@ fn validate_ts(bytes: &[u8], continuity: &mut [Option<u8>; 8192]) -> Result<()> 
         !bytes.is_empty() && bytes.len().is_multiple_of(TS_PACKET),
         "MPEG-TS 必须由完整 188 字节包组成；不支持 M2TS192、TS204 或跨报文拼接"
     );
-    for packet in bytes.chunks_exact(TS_PACKET) {
+    for packet in bytes.as_chunks::<TS_PACKET>().0 {
         ensure!(
             packet[0] == 0x47,
             "MPEG-TS 同步字节无效；不扫描或丢弃损坏数据"

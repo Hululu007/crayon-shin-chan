@@ -112,7 +112,7 @@ fn fields(bytes: &[u8]) -> Result<Fields<'_>> {
     anyhow::ensure!(count <= MAX_FIELDS, "Jianpian P2S 字段数量超过预算");
     let metadata = cursor.take(count * 7)?;
     let mut out = BTreeMap::new();
-    for entry in metadata.chunks_exact(7) {
+    for entry in metadata.as_chunks::<7>().0 {
         anyhow::ensure!(
             entry[0].is_ascii_alphanumeric() && entry[1] == b':',
             "Jianpian P2S 字段头无效"
@@ -156,8 +156,8 @@ fn mirrors(bytes: &[u8]) -> Result<Vec<Mirror>> {
     anyhow::ensure!(count <= MAX_MIRRORS, "Jianpian P2S 镜像数量超过预算");
     let lengths = cursor.take(count * 4)?;
     let mut out = Vec::new();
-    for length in lengths.chunks_exact(4) {
-        let length = u32::from_be_bytes(length.try_into()?) as usize;
+    for length in lengths.as_chunks::<4>().0 {
+        let length = u32::from_be_bytes(*length) as usize;
         let fields = fields(cursor.take(length)?)?;
         let Some(raw) = field(&fields, b'I', 2)? else {
             continue;
@@ -320,7 +320,9 @@ mod tests {
 
     fn unhex(raw: &str) -> Vec<u8> {
         raw.as_bytes()
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect()
     }

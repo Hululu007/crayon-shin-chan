@@ -610,7 +610,7 @@ mod tests {
         let cipher = aes::Aes128::new_from_slice(&source.key).unwrap();
         let mut previous: [u8; 16] = source.iv.clone().try_into().unwrap();
         let mut independent = Vec::new();
-        for chunk in padded.chunks_exact(16) {
+        for chunk in padded.as_chunks::<16>().0 {
             let mut block = aes::Block::from(previous);
             for (byte, input) in block.iter_mut().zip(chunk) {
                 *byte ^= input;
@@ -637,7 +637,9 @@ mod tests {
         // NIST SP 800-38A F.2.1; fixed public vector, no installed-source material.
         fn hex(raw: &str) -> Vec<u8> {
             raw.as_bytes()
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
                 .collect()
         }

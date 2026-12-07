@@ -13,7 +13,9 @@ pub(super) fn decrypt(input: &str) -> Result<String> {
         bail!("2423 配置的十六进制长度必须为偶数");
     }
     let bytes: Vec<u8> = compact
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             Ok(
                 (nibble(pair[0]).context("2423 配置含非法十六进制字符")? << 4)

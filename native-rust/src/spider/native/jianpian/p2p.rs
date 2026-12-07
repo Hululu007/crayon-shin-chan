@@ -49,10 +49,7 @@ impl FileMetadata {
             md5::compute(&all_hash).0 == file_hash,
             "Jianpian P2P FileHash 与 AllHash 不符"
         );
-        let hashes = all_hash
-            .chunks_exact(16)
-            .map(|part| part.try_into().expect("checked hash length"))
-            .collect();
+        let hashes = all_hash.as_chunks::<16>().0.to_vec();
         Ok(Self {
             file_hash,
             hashes,
@@ -407,7 +404,7 @@ fn parse_peers(body: &[u8], hash: &[u8; 16], own_uid: u64, config: &Config) -> R
         "Jianpian P2P 节点列表长度无效"
     );
     let mut peers = Vec::new();
-    for row in body[37..].chunks_exact(54) {
+    for row in body[37..].as_chunks::<54>().0 {
         let uid = le64(row, 0)?;
         let address = address(row, 8, 14)?;
         if uid != 0
@@ -791,7 +788,9 @@ mod tests {
 
     fn hex(text: &str) -> Vec<u8> {
         text.as_bytes()
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 16).unwrap())
             .collect()
     }
@@ -864,7 +863,7 @@ mod tests {
         assert!(config.permits("8.8.8.8:8000".parse().unwrap()));
         let mut body = vec![0; 37 + 108];
         put32(&mut body, 25, 2);
-        for row in body[37..].chunks_exact_mut(54) {
+        for row in body[37..].as_chunks_mut::<54>().0 {
             put64(row, 0, 7);
             row[8..12].copy_from_slice(&[8, 8, 8, 8]);
             put16(row, 14, 8000);

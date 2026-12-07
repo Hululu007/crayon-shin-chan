@@ -62,7 +62,7 @@ fn ecb_encrypt(raw: &[u8], key: &[u8; 32]) -> String {
     let pad = 16 - out.len() % 16;
     out.resize(out.len() + pad, pad as u8);
     let cipher = aes::Aes256::new(key.into());
-    for chunk in out.chunks_exact_mut(16) {
+    for chunk in out.as_chunks_mut::<16>().0 {
         cipher.encrypt_block(aes::Block::from_mut_slice(chunk));
     }
     STANDARD.encode(out)
@@ -70,7 +70,7 @@ fn ecb_encrypt(raw: &[u8], key: &[u8; 32]) -> String {
 fn ecb_decrypt(raw: &str, key: &[u8; 32]) -> String {
     let mut out = STANDARD.decode(raw).unwrap();
     let cipher = aes::Aes256::new(key.into());
-    for chunk in out.chunks_exact_mut(16) {
+    for chunk in out.as_chunks_mut::<16>().0 {
         cipher.decrypt_block(aes::Block::from_mut_slice(chunk));
     }
     let pad = usize::from(*out.last().unwrap());
@@ -101,7 +101,9 @@ fn verify_headers(headers: &HeaderMap, key: &RsaPrivateKey, protobuf: bool, comm
     );
     let raw = raw
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|p| u8::from_str_radix(std::str::from_utf8(p).unwrap(), 16).unwrap())
         .collect::<Vec<_>>();
     let plain = cbc::Decryptor::<aes::Aes128>::new(common.into(), common.into())
