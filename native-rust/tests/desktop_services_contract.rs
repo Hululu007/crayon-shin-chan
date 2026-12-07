@@ -3,6 +3,7 @@ use base64::Engine;
 use crayon_core::{
     ai,
     catalogue::Catalogue,
+    config::MAX_CONFIG_SOURCE_BYTES,
     live::{self, Live},
     media::Media,
     model::{array, s},
@@ -144,6 +145,29 @@ async fn live_probes_limit_stream_read_and_store_results() {
     assert!(s(&health[&bad], "error").contains("403"));
     live.clear_health().unwrap();
     assert_eq!(live.health().unwrap(), json!({}));
+}
+
+#[tokio::test]
+async fn source_detection_rejects_oversized_local_files() {
+    let folder = tempfile::tempdir().unwrap();
+    let source_path = folder.path().join("large-source.json");
+    std::fs::File::create(&source_path)
+        .unwrap()
+        .set_len(MAX_CONFIG_SOURCE_BYTES as u64 + 1)
+        .unwrap();
+    let sources = Sources::new(Arc::new(Store::open(folder.path()).unwrap())).unwrap();
+
+    let error = sources
+        .detect(source_path.to_str().unwrap())
+        .await
+        .unwrap_err();
+
+    assert!(
+        error
+            .to_string()
+            .contains(&MAX_CONFIG_SOURCE_BYTES.to_string()),
+        "unexpected error: {error}"
+    );
 }
 
 #[tokio::test]

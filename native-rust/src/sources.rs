@@ -392,9 +392,8 @@ impl Sources {
                     .unwrap_or(""),
             ))
         } else {
-            let bytes = tokio::fs::read(address)
-                .await
-                .context("无法读取待识别的源")?;
+            let bytes =
+                crate::config::read_local_source(address, &CancellationToken::new()).await?;
             Ok(crate::config::detect(&bytes, ""))
         }
     }

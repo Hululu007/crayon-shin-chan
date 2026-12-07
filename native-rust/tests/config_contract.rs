@@ -328,13 +328,13 @@ async fn http_cipher_uses_one_get_and_never_posts_to_a_decryption_service() {
     )
     .await;
     // All HTTP, including a mistaken remote decryption POST, stays in this fixture.
-    let net = Net {
-        client: reqwest::Client::builder()
-            .no_proxy()
-            .proxy(reqwest::Proxy::all(&server.address).unwrap())
-            .build()
-            .unwrap(),
-    };
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .proxy(reqwest::Proxy::all(&server.address).unwrap())
+        .build()
+        .unwrap();
+    let mut net = Net::new().unwrap();
+    net.client = client;
     let raw = load_payload(
         &net,
         &format!("{}/source", server.address),

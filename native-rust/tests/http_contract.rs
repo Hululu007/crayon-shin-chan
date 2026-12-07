@@ -1,10 +1,19 @@
+use axum::{
+    Router,
+    body::Body,
+    http::{HeaderMap, Response, StatusCode},
+    routing::get,
+};
 use crayon_core::{
     config::{MAX_CONFIG_SOURCE_BYTES, load_payload},
     http::{Net, Request},
 };
 use reqwest::Method;
 use serde_json::json;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     sync::Notify,
@@ -263,4 +272,189 @@ async fn config_stops_oversized_unknown_length_and_chunked_streams() {
         .unwrap_err();
         assert!(error.to_string().contains("33554432 字节"));
     }
+}
+
+#[tokio::test]
+async fn cross_origin_redirect_does_not_forward_custom_source_headers() {
+    let received_headers = Arc::new(Mutex::new(Vec::<HeaderMap>::new()));
+    let target_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target_url = format!("http://{}/target", target_listener.local_addr().unwrap());
+    let target_task = tokio::spawn({
+        let received_headers = received_headers.clone();
+        async move {
+            let app = Router::new().route(
+                "/target",
+                get(move |headers: HeaderMap| {
+                    let received_headers = received_headers.clone();
+                    async move {
+                        received_headers.lock().unwrap().push(headers);
+                        "target"
+                    }
+                }),
+            );
+            axum::serve(target_listener, app).await.unwrap();
+        }
+    });
+
+    let source_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let source_url = format!("http://{}/redirect", source_listener.local_addr().unwrap());
+    let source_task = tokio::spawn({
+        let target_url = target_url.clone();
+        async move {
+            let app = Router::new().route(
+                "/redirect",
+                get(move || {
+                    let target_url = target_url.clone();
+                    async move {
+                        Response::builder()
+                            .status(StatusCode::FOUND)
+                            .header("Location", target_url)
+                            .body(Body::empty())
+                            .unwrap()
+                    }
+                }),
+            );
+            axum::serve(source_listener, app).await.unwrap();
+        }
+    });
+
+    let result = Net::new()
+        .unwrap()
+        .get(
+            &source_url,
+            &json!({"X-Api-Key":"source-secret"}),
+            5.0,
+            &CancellationToken::new(),
+        )
+        .await;
+
+    source_task.abort();
+    target_task.abort();
+    assert!(result.is_err(), "cross-origin redirects must be rejected");
+    assert!(
+        received_headers.lock().unwrap().is_empty(),
+        "the redirected host must not receive any source headers"
+    );
+}
+
+#[tokio::test]
+async fn cross_origin_redirect_strips_standard_credentials_and_keeps_media_headers() {
+    let received_headers = Arc::new(Mutex::new(Vec::<HeaderMap>::new()));
+    let target_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target_url = format!("http://{}/target", target_listener.local_addr().unwrap());
+    let target_task = tokio::spawn({
+        let received_headers = received_headers.clone();
+        async move {
+            let app = Router::new().route(
+                "/target",
+                get(move |headers: HeaderMap| {
+                    let received_headers = received_headers.clone();
+                    async move {
+                        received_headers.lock().unwrap().push(headers);
+                        "target"
+                    }
+                }),
+            );
+            axum::serve(target_listener, app).await.unwrap();
+        }
+    });
+
+    let source_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let source_url = format!("http://{}/redirect", source_listener.local_addr().unwrap());
+    let source_task = tokio::spawn(async move {
+        let app = Router::new().route(
+            "/redirect",
+            get(move || {
+                let target_url = target_url.clone();
+                async move {
+                    Response::builder()
+                        .status(StatusCode::FOUND)
+                        .header("Location", target_url)
+                        .body(Body::empty())
+                        .unwrap()
+                }
+            }),
+        );
+        axum::serve(source_listener, app).await.unwrap();
+    });
+
+    let result = Net::new()
+        .unwrap()
+        .get(
+            &source_url,
+            &json!({
+                "Authorization":"Bearer source-secret",
+                "Cookie":"session=source-secret",
+                "Range":"bytes=0-4095"
+            }),
+            5.0,
+            &CancellationToken::new(),
+        )
+        .await;
+
+    source_task.abort();
+    target_task.abort();
+    let response = result.expect("public media redirects to a CDN must be followed");
+    assert_eq!(response.text(), "target");
+    let received_headers = received_headers.lock().unwrap();
+    assert_eq!(received_headers.len(), 1);
+    assert!(!received_headers[0].contains_key("authorization"));
+    assert!(!received_headers[0].contains_key("cookie"));
+    assert_eq!(received_headers[0]["range"], "bytes=0-4095");
+}
+
+#[tokio::test]
+async fn same_origin_redirect_preserves_custom_source_headers() {
+    let received_headers = Arc::new(Mutex::new(Vec::<HeaderMap>::new()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn({
+        let received_headers = received_headers.clone();
+        let target_url = format!("{base_url}/target");
+        async move {
+            let app = Router::new()
+                .route(
+                    "/redirect",
+                    get(move || {
+                        let target_url = target_url.clone();
+                        async move {
+                            Response::builder()
+                                .status(StatusCode::FOUND)
+                                .header("Location", target_url)
+                                .body(Body::empty())
+                                .unwrap()
+                        }
+                    }),
+                )
+                .route(
+                    "/target",
+                    get(move |headers: HeaderMap| {
+                        let received_headers = received_headers.clone();
+                        async move {
+                            received_headers.lock().unwrap().push(headers);
+                            "target"
+                        }
+                    }),
+                );
+            axum::serve(listener, app).await.unwrap();
+        }
+    });
+
+    let response = Net::new()
+        .unwrap()
+        .get(
+            &format!("{base_url}/redirect"),
+            &json!({"X-Api-Key":"source-secret"}),
+            5.0,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    task.abort();
+    assert_eq!(response.text(), "target");
+    assert_eq!(
+        received_headers.lock().unwrap()[0]["x-api-key"],
+        "source-secret"
+    );
 }

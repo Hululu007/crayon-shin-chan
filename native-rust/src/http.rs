@@ -20,6 +20,7 @@ pub fn is_http_url(input: &str) -> bool {
 #[derive(Clone)]
 pub struct Net {
     pub client: Client,
+    strict_redirect_client: Client,
 }
 pub struct Request<'a> {
     pub url: &'a str,
@@ -40,14 +41,46 @@ pub struct RawResponse {
 
 impl Net {
     pub fn new() -> Result<Self> {
-        Ok(Self {
-            client: Client::builder()
-                .user_agent(DEFAULT_UA)
-                .pool_idle_timeout(Duration::from_secs(90))
-                .connect_timeout(Duration::from_secs(15))
-                .redirect(reqwest::redirect::Policy::limited(10))
-                .build()?,
-        })
+        Ok(Self::with_clients(
+            build_client(false)?,
+            build_client(true)?,
+        ))
+    }
+
+    pub(crate) fn with_clients(client: Client, strict_redirect_client: Client) -> Self {
+        Self {
+            client,
+            strict_redirect_client,
+        }
+    }
+
+    // Unrecognized headers may contain source credentials, so their redirects stay same-origin.
+    pub(crate) fn client_for_headers(&self, headers: &HeaderMap) -> &Client {
+        if headers.keys().all(|name| {
+            matches!(
+                name.as_str(),
+                "accept"
+                    | "accept-encoding"
+                    | "accept-language"
+                    | "authorization"
+                    | "cache-control"
+                    | "content-type"
+                    | "cookie"
+                    | "cookie2"
+                    | "origin"
+                    | "pragma"
+                    | "proxy-authorization"
+                    | "range"
+                    | "referer"
+                    | "user-agent"
+                    | "www-authenticate"
+                    | "x-requested-with"
+            )
+        }) {
+            &self.client
+        } else {
+            &self.strict_redirect_client
+        }
     }
 
     pub async fn request(
@@ -78,10 +111,11 @@ impl Net {
         if !matches!(parsed.scheme(), "http" | "https") {
             bail!("请求地址必须使用 HTTP 或 HTTPS");
         }
+        let headers = header_map(headers)?;
         let mut builder = self
-            .client
+            .client_for_headers(&headers)
             .request(method, parsed)
-            .headers(header_map(headers)?)
+            .headers(headers)
             .timeout(Duration::from_secs_f64(timeout.clamp(1.0, 300.0)));
         if let Some(body) = body {
             builder = builder.body(body);
@@ -161,6 +195,43 @@ impl Net {
         cancel: &CancellationToken,
     ) -> Result<String> {
         Ok(self.get(url, headers, timeout, cancel).await?.text())
+    }
+}
+
+fn build_client(reject_cross_origin: bool) -> Result<Client> {
+    let redirect_limit = reqwest::redirect::Policy::limited(10);
+    Ok(Client::builder()
+        .user_agent(DEFAULT_UA)
+        .pool_idle_timeout(Duration::from_secs(90))
+        .connect_timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if let Some(previous) = attempt.previous().last()
+                && let Some(error) = redirect_error(previous, attempt.url(), reject_cross_origin)
+            {
+                return attempt.error(std::io::Error::other(error));
+            }
+            redirect_limit.redirect(attempt)
+        }))
+        .build()?)
+}
+
+fn redirect_error(
+    previous: &url::Url,
+    next: &url::Url,
+    reject_cross_origin: bool,
+) -> Option<&'static str> {
+    if previous.scheme() == "https" && next.scheme() == "http" {
+        return Some("HTTPS 降级重定向已拒绝");
+    }
+    if previous.origin() == next.origin() {
+        return None;
+    }
+    let reqwest_strips_credentials = previous.host_str() != next.host_str()
+        || previous.port_or_known_default() != next.port_or_known_default();
+    if reject_cross_origin || !reqwest_strips_credentials {
+        Some("跨源重定向已拒绝")
+    } else {
+        None
     }
 }
 
@@ -259,4 +330,57 @@ fn wildcard(input: &str, pattern: &str) -> bool {
         p += 1;
     }
     p == pattern.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redirect_error;
+
+    #[test]
+    fn redirects_reject_downgrades_and_unsanitized_origin_changes() {
+        let cases = [
+            (
+                "https://example.invalid:8080/source",
+                "http://example.invalid:8080/target",
+                false,
+                Some("HTTPS 降级重定向已拒绝"),
+            ),
+            (
+                "http://example.invalid:8080/source",
+                "https://example.invalid:8080/target",
+                false,
+                Some("跨源重定向已拒绝"),
+            ),
+            (
+                "http://example.invalid:8080/source",
+                "https://example.invalid:8443/target",
+                false,
+                None,
+            ),
+            (
+                "http://example.invalid:8080/source",
+                "http://cdn.invalid:8080/target",
+                false,
+                None,
+            ),
+            (
+                "http://example.invalid:8080/source",
+                "http://cdn.invalid:8080/target",
+                true,
+                Some("跨源重定向已拒绝"),
+            ),
+        ];
+
+        for (previous, next, strict, expected) in cases {
+            assert_eq!(
+                redirect_error(
+                    &url::Url::parse(previous).unwrap(),
+                    &url::Url::parse(next).unwrap(),
+                    strict,
+                ),
+                expected,
+                "{previous} -> {next}"
+            );
+        }
+    }
 }

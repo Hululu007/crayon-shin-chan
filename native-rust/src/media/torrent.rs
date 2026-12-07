@@ -434,13 +434,12 @@ async fn fetch_metadata(
     headers: &serde_json::Value,
     cancel: &CancellationToken,
 ) -> Result<Vec<u8>> {
-    let net = crate::http::Net {
-        client: reqwest::Client::builder()
-            .user_agent(crate::http::DEFAULT_UA)
-            .connect_timeout(Duration::from_secs(5))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?,
-    };
+    let client = reqwest::Client::builder()
+        .user_agent(crate::http::DEFAULT_UA)
+        .connect_timeout(Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let net = crate::http::Net::with_clients(client.clone(), client);
     let original = metadata_headers(headers, true)?;
     let public = metadata_headers(headers, false)?;
     let mut address = first.clone();

@@ -620,9 +620,7 @@ impl Media {
     ) -> Value {
         let started = Instant::now();
         let mut address = start.to_owned();
-        let net = crate::http::Net {
-            client: self.client.clone(),
-        };
+        let net = crate::http::Net::with_clients(self.client.clone(), self.client.clone());
         let result = async {
             for _ in 0..6 {
                 validate_page_destination(start, &address)?;

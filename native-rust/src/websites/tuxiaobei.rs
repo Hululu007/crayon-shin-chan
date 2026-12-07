@@ -144,7 +144,8 @@ async fn fetch(
     timeout: Duration,
     cancel: &CancellationToken,
 ) -> Result<String> {
-    let net = Net { client: client()? };
+    let client = client()?;
+    let net = Net::with_clients(client.clone(), client);
     let header = headers(root);
     let mut address = address.clone();
     let mut visited = HashSet::from([address.to_string()]);

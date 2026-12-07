@@ -524,21 +524,7 @@ pub async fn load_payload(
         bail!("请求已取消");
     }
     if !is_http_url(address) {
-        let bytes = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => bail!("请求已取消"),
-            result = async {
-                let file = tokio::fs::File::open(address).await.context("无法读取本地配置")?;
-                bounded::source_size(file.metadata().await.context("无法检查本地配置大小")?.len())?;
-                let mut bytes = Vec::new();
-                file.take(MAX_CONFIG_SOURCE_BYTES as u64 + 1)
-                    .read_to_end(&mut bytes)
-                    .await
-                    .context("无法读取本地配置")?;
-                bounded::source_size(bytes.len() as u64)?;
-                Ok::<_, anyhow::Error>(bytes)
-            } => result?,
-        };
+        let bytes = read_local_source(address, cancel).await?;
         return parse_payload(&bytes, "");
     }
     let response = net
@@ -556,6 +542,30 @@ pub async fn load_payload(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     parse_payload(&response.bytes, content_type)
+}
+
+pub(crate) async fn read_local_source(
+    address: &str,
+    cancel: &CancellationToken,
+) -> Result<Vec<u8>> {
+    if cancel.is_cancelled() {
+        bail!("请求已取消");
+    }
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => bail!("请求已取消"),
+        result = async {
+            let file = tokio::fs::File::open(address).await.context("无法读取本地源")?;
+            bounded::source_size(file.metadata().await.context("无法检查本地源大小")?.len())?;
+            let mut bytes = Vec::new();
+            file.take(MAX_CONFIG_SOURCE_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+                .await
+                .context("无法读取本地源")?;
+            bounded::source_size(bytes.len() as u64)?;
+            Ok::<_, anyhow::Error>(bytes)
+        } => result,
+    }
 }
 
 fn parse_payload(bytes: &[u8], content_type: &str) -> Result<Value> {

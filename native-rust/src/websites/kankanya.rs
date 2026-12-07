@@ -146,11 +146,11 @@ async fn fetch_raw(
 ) -> Result<RawResponse> {
     let budget = timeout(sources, site)?;
     let operation = async {
-        let mut request = sources
-            .net
-            .client
+        let headers = header_map(header)?;
+        let client = sources.net.client_for_headers(&headers);
+        let mut request = client
             .request(method, address)
-            .headers(header_map(header)?)
+            .headers(headers)
             .timeout(budget);
         if let Some(body) = body {
             request = request.body(body);
@@ -702,11 +702,11 @@ pub async fn resolve(
     header["Range"] = json!(format!("bytes=0-{}", SAMPLE_LIMIT - 1));
     let budget = timeout(sources, site)?;
     let operation = async {
-        let response = sources
-            .net
-            .client
+        let request_headers = header_map(&header)?;
+        let client = sources.net.client_for_headers(&request_headers);
+        let response = client
             .get(media)
-            .headers(header_map(&header)?)
+            .headers(request_headers)
             .timeout(budget)
             .send()
             .await
