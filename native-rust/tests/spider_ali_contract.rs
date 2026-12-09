@@ -987,7 +987,7 @@ async fn ali_cancel_keeps_owned_journal_and_next_call_never_cleans_other_scope()
         .spider
         .call(&site, "media", json!({"target":target}), 5.0, &cancel);
     tokio::pin!(request);
-    tokio::select! {result=&mut request=>panic!("unexpected response: {result:?}"),_=tokio::time::sleep(std::time::Duration::from_millis(100))=>{}}
+    tokio::select! {result=&mut request=>panic!("unexpected response: {result:?}"),_=observed_path(&f,"/adrive/v1.0/openFile/getDownloadUrl")=>{}}
     cancel.cancel();
     assert!(request.await.is_err());
     let pending = f.store.read("ali-owned-copies", json!([])).unwrap();

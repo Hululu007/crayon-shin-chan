@@ -4,7 +4,7 @@
 
 Windows 影视聚合客户端，支持 TVBox 配置订阅。当前实现采用 **Rust 原生核心 → Rust / Dioxus 业务界面 → 播放器 bridge / WebGL 执行层**：网络、订阅、存储、源协议、弹幕调度和超分策略由 Rust 负责，JavaScript 仅用于内置播放器及其渲染执行。运行时不启动 Java、Node、Python、外部播放器或通用远程解析器。
 
-**当前版本为 v0.1.14，全量 Rust 重构仍在进行。** 适配器注册、契约测试通过或解析出媒体地址，都不等于全部源、全部协议分支和真实播放通过。当前代码、可重复验证方式与剩余边界见下文及 [Rust 实现文档](native-rust/README.md)。
+**当前版本为 v0.1.15，全量 Rust 重构仍在进行。** 适配器注册、契约测试通过或解析出媒体地址，都不等于全部源、全部协议分支和真实播放通过。当前代码、可重复验证方式与剩余边界见下文及 [Rust 实现文档](native-rust/README.md)。
 
 项目源自 [hgtuj5688/tvbox-desktop](https://github.com/hgtuj5688/tvbox-desktop)（MIT）。名称仅作项目代号，与《蜡笔小新》版权方无关。软件不提供、不托管影视内容，请使用合法、可信且获授权的来源。
 
@@ -37,7 +37,7 @@ Windows 影视聚合客户端，支持 TVBox 配置订阅。当前实现采用 *
 
 ## 获取、运行与迁移
 
-v0.1.14 提供原生 Rust 的 Windows x64 便携 ZIP，下载见 [Releases](https://github.com/byqianye/crayon-shin-chan/releases)。v0.1.13 是包含旧 Spider 运行时的历史包。CI 发布工作流生成并校验便携 ZIP，只上传 GitHub Actions artifacts；正式 GitHub Release 另行上传校验过的资产。
+v0.1.15 提供原生 Rust 的 Windows x64 便携 ZIP，下载见 [Releases](https://github.com/byqianye/crayon-shin-chan/releases)。v0.1.13 是包含旧 Spider 运行时的历史包。CI 发布工作流生成并校验便携 ZIP，只上传 GitHub Actions artifacts；正式 GitHub Release 另行上传校验过的资产。
 
 当前代码可在 Windows 原生构建环境中通过 [开发命令](#开发与验证) 运行。已有与目标提交对应、校验通过的 Rust portable 目录时，可手工部署：
 
