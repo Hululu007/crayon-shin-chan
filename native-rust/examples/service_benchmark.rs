@@ -26,7 +26,9 @@ fn measure(mut operation: impl FnMut() -> Result<()>) -> Result<Vec<f64>> {
 }
 
 fn should_merge_progress(received: usize, total: usize, batch_size: usize) -> bool {
-    received == 1 || received == total || (received > 1 && (received - 1).is_multiple_of(batch_size))
+    received == 1
+        || received == total
+        || (received > 1 && (received - 1).is_multiple_of(batch_size))
 }
 
 fn progress_merge_points(total: usize, batch_size: usize) -> Vec<usize> {
