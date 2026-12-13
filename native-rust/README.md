@@ -232,7 +232,7 @@ release 命令对照 Cargo、兼容清单、资产、显式 / 标签版本，验
 
 缺少许可证正文的 crates.io 发布包通过 [固定许可补充清单](licenses/rust-supplements/README.md) 补齐：55 个精确依赖版本绑定包 SHA256、可用的 Git 提交、声明与来源，19 个正文文件按摘要校验。保留上游正文与 Cargo 原始作者；上游也缺正文时使用独立固定提交的 SPDX 标准文本。未知项、身份变化或正文损坏仍拒绝打包，运行打包工具不联网补下载。
 
-主 CI 全部质量门禁与桌面构建使用 Cargo。推送 `v*` 标签或手动触发会生成并验证 Windows x64 便携 ZIP、SHA256 与发布说明，作为 Actions artifact 上传；该 workflow 不创建 GitHub Release。正式 Release 单独发布已校验资产。v0.1.16 是当前便携发布版本；当前没有 Rust 原生安装器、卸载器、签名或自动更新。v0.1.13 历史包仍含旧 Spider 运行时。
+主 CI 全部质量门禁与桌面构建使用 Cargo。推送 `v*` 标签或手动触发会生成并验证 Windows x64 便携 ZIP、SHA256 与发布说明，作为 Actions artifact 上传；该 workflow 不创建 GitHub Release，正式 Release 需单独发布已校验资产。当前最新正式发布为 [v0.1.16（2026-12-13）](https://github.com/byqianye/crayon-shin-chan/releases/tag/v0.1.16)，Windows x64 ZIP SHA256 为 `63ab9f7e5509ec135d480e34dbafe912e8831650c6b114cc508c0fd3e0680e10`。当前没有 Rust 原生安装器、卸载器、签名或自动更新；v0.1.13 历史包仍含旧 Spider 运行时。
 
 ## 本机验证记录
 
@@ -253,7 +253,7 @@ release 命令对照 Cargo、兼容清单、资产、显式 / 标签版本，验
 | `cargo xtask release verify` | 通过，ZIP 内容、PE 版本资源和清单复验通过 |
 
 本地生成的 ZIP 为 `CrayonShinChan-0.1.16-rust-x64.zip`，大小 39,928,402 字节，SHA256 为
-`63ab9f7e5509ec135d480e34dbafe912e8831650c6b114cc508c0fd3e0680e10`。两套 workspace 测试采用单任务串行执行，以避免 Windows 并行链接时的页面文件峰值；串行结果均为 0 失败。该记录覆盖源码合同和发布包完整性，不代表所有公网源、WebView2 编解码、硬件、账号或安装升级矩阵均已验收。
+`63ab9f7e5509ec135d480e34dbafe912e8831650c6b114cc508c0fd3e0680e10`，与 [GitHub v0.1.16 正式发布资产](https://github.com/byqianye/crayon-shin-chan/releases/tag/v0.1.16) 一致。两套 workspace 测试采用单任务串行执行，以避免 Windows 并行链接时的页面文件峰值；串行结果均为 0 失败。该记录覆盖源码合同和发布包完整性，不代表所有公网源、WebView2 编解码、硬件、账号或安装升级矩阵均已验收。
 
 ### v0.1.14（2026-12-06）
 
