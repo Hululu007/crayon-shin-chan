@@ -137,6 +137,7 @@ pub struct Timeline {
     active: Vec<Active>,
     pending: VecDeque<Pending>,
     previous: Option<FrameInput>,
+    has_published_sprites: bool,
     dropped: usize,
     options: DanmakuOptions,
 }
@@ -152,6 +153,7 @@ impl Timeline {
             active: Vec::new(),
             pending: VecDeque::new(),
             previous: None,
+            has_published_sprites: false,
             dropped: 0,
             options: DanmakuOptions::default(),
         }
@@ -278,7 +280,7 @@ impl Timeline {
         self.previous = Some(frame);
         let font_size = self.options.font_size.min(frame.height).max(1.0);
         let line_height = (font_size * 1.28).ceil();
-        let sprites = self
+        let sprites: Vec<Sprite> = self
             .active
             .iter()
             .map(|active| {
@@ -304,6 +306,14 @@ impl Timeline {
                 }
             })
             .collect();
+        if sprites.is_empty() {
+            if !self.has_published_sprites {
+                return None;
+            }
+            self.has_published_sprites = false;
+        } else {
+            self.has_published_sprites = true;
+        }
         Some(DisplayPlan {
             version: 1,
             session: self.session.clone(),
@@ -614,6 +624,50 @@ mod tests {
         assert_eq!(first.sprites[0].text, "开场");
         assert_eq!(first.sprites[0].id, again.sprites[0].id);
         assert_eq!(again.sprites.len(), 1);
+    }
+
+    #[test]
+    fn empty_frames_are_suppressed_until_a_published_plan_needs_clearing() {
+        let mut timeline = Timeline::new("one");
+        assert!(timeline.frame("one", at(0.0)).is_none());
+        assert!(timeline.frame("one", at(0.25)).is_none());
+
+        timeline
+            .replace("one", &[json!({"time":0,"text":"滚动"})])
+            .unwrap();
+        assert_eq!(timeline.frame("one", at(0.0)).unwrap().sprites.len(), 1);
+
+        let ended = timeline.frame("one", at(5.0)).unwrap();
+        assert!(ended.sprites.is_empty());
+        assert!(timeline.frame("one", at(5.25)).is_none());
+
+        timeline
+            .replace("one", &[json!({"time":0,"text":"清理"})])
+            .unwrap();
+        assert_eq!(timeline.frame("one", at(0.0)).unwrap().sprites.len(), 1);
+        timeline.replace("one", &[]).unwrap();
+        assert!(timeline.frame("one", at(0.0)).unwrap().sprites.is_empty());
+        assert!(timeline.frame("one", at(0.25)).is_none());
+    }
+
+    #[test]
+    fn seek_to_an_empty_range_publishes_one_clear_plan() {
+        let mut timeline = Timeline::new("one");
+        timeline
+            .replace("one", &[json!({"time":0,"text":"滚动"})])
+            .unwrap();
+        assert_eq!(timeline.frame("one", at(0.0)).unwrap().sprites.len(), 1);
+
+        let seek = timeline.frame(
+            "one",
+            FrameInput {
+                seek: true,
+                ..at(30.0)
+            },
+        );
+        assert!(seek.unwrap().sprites.is_empty());
+        assert!(timeline.frame("one", at(30.25)).is_none());
+        assert!(Timeline::new("next").frame("next", at(30.0)).is_none());
     }
 
     #[test]

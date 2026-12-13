@@ -4,8 +4,13 @@
  * 避免每个文件都要 import type { JSX } from 'react'。
  */
 import type { JSX as ReactJSX } from 'react'
+import type { DesktopApi } from '../../preload'
 
 declare global {
+  interface Window {
+    api: DesktopApi
+  }
+
   namespace JSX {
     type Element = ReactJSX.Element
     type ElementType = ReactJSX.ElementType

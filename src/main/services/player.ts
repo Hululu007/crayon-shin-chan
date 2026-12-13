@@ -255,6 +255,18 @@ export async function openInPlayer(rawUrl: string, title = ''): Promise<OpenPlay
   )
 
   const child = spawn(command, args, { detached: true, stdio: 'ignore' })
+  await new Promise<void>((resolve, reject) => {
+    const onError = (error: Error): void => {
+      child.removeListener('spawn', onSpawn)
+      reject(new Error(`启动外部播放器失败：${error.message}`))
+    }
+    const onSpawn = (): void => {
+      child.removeListener('error', onError)
+      resolve()
+    }
+    child.once('error', onError)
+    child.once('spawn', onSpawn)
+  })
   child.unref()
   return { player: command, args }
 }

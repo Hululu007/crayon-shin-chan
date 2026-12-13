@@ -1,5 +1,5 @@
 import { app } from 'electron'
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
@@ -25,6 +25,7 @@ import type {
 
 const IDLE_MS = 5 * 60_000
 const HOST_TIMEOUT = 15_000
+const CHILD_EXIT_TIMEOUT = 5_000
 const JVM_ARGS = [
   '-Xms16m',
   '-Xmx192m',
@@ -57,15 +58,193 @@ interface PendingCall {
   cleanup: () => void
 }
 
-function waitWithSignal<T>(task: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return task
-  return new Promise((resolve, reject) => {
-    const abort = (): void => reject(new DOMException('搜索已取消', 'AbortError'))
-    signal.addEventListener('abort', abort, { once: true })
-    task.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
-    if (signal.aborted) abort()
+interface SharedTask<T> {
+  controller: AbortController
+  promise: Promise<T>
+  waiters: number
+  settled: boolean
+}
+
+interface TrackedChild {
+  child: ChildProcess
+  done: Promise<void>
+  finish: () => void
+}
+
+function abortReason(signals: AbortSignal[]): Error {
+  const reason = signals.find((signal) => signal.aborted)?.reason
+  return reason instanceof Error ? reason : new DOMException('Spider 调用已取消', 'AbortError')
+}
+
+function waitForSharedTask<T>(
+  tasks: Map<string, SharedTask<T>>,
+  key: string,
+  work: (signal: AbortSignal) => Promise<T>,
+  ...signals: Array<AbortSignal | undefined>
+): Promise<T> {
+  const activeSignals = signals.filter((signal): signal is AbortSignal => signal !== undefined)
+  if (activeSignals.some((signal) => signal.aborted)) return Promise.reject(abortReason(activeSignals))
+
+  const existing = tasks.get(key)
+  if (existing?.controller.signal.aborted && !existing.settled) {
+    return waitWithSignal(
+      existing.promise.then(() => undefined, () => undefined),
+      ...activeSignals
+    ).then(() => waitForSharedTask(tasks, key, work, ...activeSignals))
+  }
+
+  let shared = existing
+  if (!shared) {
+    shared = {
+      controller: new AbortController(),
+      promise: Promise.resolve(undefined as T),
+      waiters: 0,
+      settled: false
+    }
+    const task = shared
+    task.promise = Promise.resolve()
+      .then(() => {
+        task.controller.signal.throwIfAborted()
+        return work(task.controller.signal)
+      })
+      .finally(() => {
+        task.settled = true
+        if (tasks.get(key) === task) tasks.delete(key)
+      })
+    tasks.set(key, task)
+  }
+
+  shared.waiters++
+  const task = shared
+  return new Promise<T>((resolve, reject) => {
+    let completed = false
+    const cleanup = (): void => {
+      for (const signal of activeSignals) signal.removeEventListener('abort', onAbort)
+      task.waiters--
+      if (task.waiters === 0 && !task.settled) {
+        task.controller.abort(abortReason(activeSignals))
+      }
+    }
+    const onAbort = (): void => {
+      if (completed) return
+      completed = true
+      cleanup()
+      reject(abortReason(activeSignals))
+    }
+
+    for (const signal of activeSignals) signal.addEventListener('abort', onAbort, { once: true })
+    task.promise.then(
+      (value) => {
+        if (completed) return
+        completed = true
+        cleanup()
+        resolve(value)
+      },
+      (error: unknown) => {
+        if (completed) return
+        completed = true
+        cleanup()
+        reject(error)
+      }
+    )
+    if (activeSignals.some((signal) => signal.aborted)) onAbort()
   })
 }
+
+function waitWithSignal<T>(task: Promise<T>, ...signals: Array<AbortSignal | undefined>): Promise<T> {
+  const activeSignals = signals.filter((signal): signal is AbortSignal => signal !== undefined)
+  if (activeSignals.length === 0) return task
+  return new Promise((resolve, reject) => {
+    const cleanup = (): void => {
+      for (const signal of activeSignals) signal.removeEventListener('abort', abort)
+    }
+    const abort = (): void => {
+      cleanup()
+      const source = activeSignals.find((signal) => signal.aborted)
+      reject(source?.reason instanceof Error ? source.reason : new DOMException('搜索已取消', 'AbortError'))
+    }
+    for (const signal of activeSignals) signal.addEventListener('abort', abort, { once: true })
+    task.then(
+      (value) => {
+        cleanup()
+        resolve(value)
+      },
+      (error) => {
+        cleanup()
+        reject(error)
+      }
+    )
+    if (activeSignals.some((signal) => signal.aborted)) abort()
+  })
+}
+
+function waitForChildExit(
+  child: ChildProcess,
+  timeoutMs: number
+): Promise<boolean> {
+  if (closedChildren.has(child)) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = (exited: boolean): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      child.removeListener('close', onClose)
+      resolve(exited)
+    }
+    // `error` only reports a failed spawn/kill request; it does not prove the process died.
+    // `close` follows process exit and stdio closure, so cleanup can safely proceed after it.
+    const onClose = (): void => {
+      closedChildren.add(child)
+      finish(true)
+    }
+    const timer = setTimeout(() => finish(false), timeoutMs)
+    child.once('close', onClose)
+    if (closedChildren.has(child)) finish(true)
+  })
+}
+
+const closedChildren = new WeakSet<ChildProcess>()
+
+function trackChild(child: ChildProcess): TrackedChild {
+  let finish!: () => void
+  const done = new Promise<void>((resolve) => {
+    finish = () => {
+      workerChildren.delete(child)
+      resolve()
+    }
+  })
+  const tracked = { child, done, finish }
+  child.once('close', () => closedChildren.add(child))
+  workerChildren.set(child, tracked)
+  return tracked
+}
+
+async function stopWorkerChildren(): Promise<void> {
+  for (const tracked of [...workerChildren.values()]) {
+    const { child } = tracked
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        child.kill()
+      } catch {
+        // Wait for an exit event below before deciding whether shutdown failed.
+      }
+    }
+    if (!(await waitForChildExit(child, CHILD_EXIT_TIMEOUT))) {
+      throw new Error('Spider 准备子进程收到终止信号后未确认退出')
+    }
+    const cleaned = await new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), CHILD_EXIT_TIMEOUT)
+      tracked.done.then(() => {
+        clearTimeout(timer)
+        resolve(true)
+      })
+    })
+    if (!cleaned) throw new Error('Spider 准备子进程退出后未完成缓存清理')
+  }
+}
+
+const workerChildren = new Map<ChildProcess, TrackedChild>()
 
 function hostRoot(): string {
   if (process.env.SPIDER_HOST_ROOT) return process.env.SPIDER_HOST_ROOT
@@ -99,19 +278,31 @@ class SpiderHostClient {
   private pending = new Map<number, PendingCall>()
   private nextId = 1
   private opened = new Set<string>()
-  private opening = new Map<string, Promise<void>>()
+  private opening = new Map<string, SharedTask<void>>()
   private idleTimer: NodeJS.Timeout | null = null
   private timedOut = 0
+  private generation = 0
+  private stopping: Promise<void> | null = null
+  private unconfirmedChild: ChildProcessWithoutNullStreams | null = null
+  private stopFailure: Error | null = null
+  private closed = false
+  private closing = new AbortController()
+  private stoppingController = new AbortController()
 
   private touch(): void {
+    if (this.closed || this.stopping) return
     if (this.idleTimer) clearTimeout(this.idleTimer)
     this.idleTimer = setTimeout(() => void this.stop(), IDLE_MS)
   }
 
   private async start(): Promise<void> {
     if (this.child) return
+    const generation = this.generation
     const workDir = join(app.getPath('userData'), 'spider-work')
     await fs.mkdir(join(workDir, 'tmp'), { recursive: true }).catch(() => undefined)
+    if (this.closed || generation !== this.generation) {
+      throw new Error('Spider 宿主启动已取消')
+    }
     const child = spawn(
       javaExe(),
       [
@@ -129,6 +320,7 @@ class SpiderHostClient {
         stdio: ['pipe', 'pipe', 'pipe']
       }
     )
+    child.once('close', () => closedChildren.add(child))
     this.child = child
     this.opened.clear()
 
@@ -143,7 +335,11 @@ class SpiderHostClient {
       }
       const timer = setTimeout(() => {
         finish(new Error('Spider 宿主启动超时'))
-        child.kill()
+        try {
+          child.kill()
+        } catch {
+          // 宿主可能已在计时器触发前退出
+        }
       }, HOST_TIMEOUT)
 
       createInterface({ input: child.stdout }).on('line', (line) => {
@@ -189,11 +385,19 @@ class SpiderHostClient {
       })
       child.once('exit', () => {
         if (!settled) finish(new Error('Spider 宿主提前退出'))
-        if (this.child !== child) return
+        if (this.child !== child) {
+          if (this.unconfirmedChild === child) {
+            this.unconfirmedChild = null
+            this.stopFailure = null
+          }
+          return
+        }
         this.child = null
         this.ready = null
         this.opened.clear()
-        this.opening.clear()
+        for (const task of this.opening.values()) {
+          task.controller.abort(new Error('Spider 宿主已退出'))
+        }
         this.timedOut = 0
         for (const waiter of this.pending.values()) {
           clearTimeout(waiter.timer)
@@ -218,7 +422,17 @@ class SpiderHostClient {
   }
 
   private async ensureReady(): Promise<void> {
-    if (!this.ready) this.ready = this.start()
+    if (this.closed) throw new Error('Spider 宿主已关闭')
+    if (this.stopping) await this.stopping
+    if (this.closed) throw new Error('Spider 宿主已关闭')
+    if (this.stopFailure) throw this.stopFailure
+    if (!this.ready) {
+      const startup = this.start()
+      this.ready = startup
+      void startup.catch(() => {
+        if (this.ready === startup) this.ready = null
+      })
+    }
     await this.ready
   }
 
@@ -278,70 +492,117 @@ class SpiderHostClient {
   ): Promise<T> {
     if (!site.spiderClass) throw new Error('该站点没有 Spider 实现类')
     signal?.throwIfAborted()
-    await waitWithSignal(this.ensureReady(), signal)
+    await waitWithSignal(this.ensureReady(), signal, this.closing.signal)
     const child = this.child
+    const closingSignal = this.closing.signal
+    const stoppingSignal = this.stoppingController.signal
     const runtimeKey = site.key + ':' + createHash('md5').update(JSON.stringify([site.sourceId, site.jar, site.spiderClass, site.ext])).digest('hex')
     if (!this.opened.has(runtimeKey)) {
-      let task = this.opening.get(runtimeKey)
-      if (!task) {
-        task = (async () => {
-          const artifacts = await prepareSpiderJar(site)
-          const ext = await prepareSiteExt(site, artifacts.raw)
+      await waitForSharedTask(
+        this.opening,
+        runtimeKey,
+        async (signal) => {
+          const artifacts = await prepareSpiderJar(site, signal)
+          const ext = await prepareSiteExt(site, artifacts.raw, signal)
+          signal.throwIfAborted()
           if (this.child !== child) throw new Error('Spider 宿主已更换，请重试')
-          await this.send('open', { site: runtimeKey, jar: artifacts.jar, raw: artifacts.raw, class: site.spiderClass, ext }, 90_000)
+          await this.send('open', { site: runtimeKey, jar: artifacts.jar, raw: artifacts.raw, class: site.spiderClass, ext }, 90_000, signal)
           if (this.child === child) this.opened.add(runtimeKey)
-        })()
-        this.opening.set(runtimeKey, task)
-        void task.finally(() => { if (this.opening.get(runtimeKey) === task) this.opening.delete(runtimeKey) }).catch(() => undefined)
-      }
-      await waitWithSignal(task, signal)
+        },
+        signal,
+        closingSignal,
+        stoppingSignal
+      )
     }
     signal?.throwIfAborted()
+    stoppingSignal.throwIfAborted()
     if (this.child !== child) throw new Error('Spider 宿主已更换，请重试')
     this.touch()
     return this.send<T>(method, { ...params, site: runtimeKey }, timeoutMs, signal)
   }
 
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
+    if (this.stopping) return this.stopping
+    this.generation++
+    this.stoppingController.abort(new DOMException('Spider 宿主正在停止', 'AbortError'))
+    const stopping = Promise.resolve()
+      .then(() => this.stopCurrent())
+      .finally(() => {
+        if (this.stopping === stopping) {
+          this.stopping = null
+          if (!this.closed) this.stoppingController = new AbortController()
+        }
+      })
+    this.stopping = stopping
+    return stopping
+  }
+
+  private async stopCurrent(): Promise<void> {
     if (this.idleTimer) {
       clearTimeout(this.idleTimer)
       this.idleTimer = null
     }
-    const child = this.child
+    const child = this.child ?? this.unconfirmedChild
     this.child = null
     this.ready = null
     this.opened.clear()
+    const opening = [...this.opening.values()]
+    const stopReason = new DOMException('Spider 宿主正在停止', 'AbortError')
+    for (const task of opening) task.controller.abort(stopReason)
+    await Promise.allSettled(opening.map((task) => task.promise))
     this.opening.clear()
+    const workerStopError = await stopWorkerChildren().then(
+      () => undefined,
+      (error: unknown) => error instanceof Error ? error : new Error(String(error))
+    )
     for (const waiter of this.pending.values()) {
       clearTimeout(waiter.timer)
       waiter.cleanup()
       waiter.reject(new Error('Spider 宿主已退出'))
     }
     this.pending.clear()
-    if (!child) return
+    if (!child) {
+      if (workerStopError) throw workerStopError
+      return
+    }
     try {
       child.stdin.write(`${JSON.stringify({ id: 0, method: 'shutdown', params: {} })}\n`)
     } catch {
       // 管道已关闭
     }
-    await new Promise<void>((resolve) => {
-      if (child.exitCode !== null) return resolve()
-      const timer = setTimeout(() => {
-        if (child.exitCode === null) {
-          try {
-            child.kill()
-          } catch {
-            // 进程已经退出
-          }
+    let exited = await waitForChildExit(child, 2_000)
+    if (!exited) {
+      try {
+        child.kill()
+      } catch (error) {
+        if (child.exitCode === null && child.signalCode === null) {
+          this.stopFailure = new Error('Spider 宿主强制终止失败', { cause: error })
         }
-        resolve()
-      }, 2000)
-      child.once('exit', () => {
-        clearTimeout(timer)
-        resolve()
-      })
-    })
-    if (child.exitCode === null) child.kill()
+      }
+      exited = await waitForChildExit(child, CHILD_EXIT_TIMEOUT)
+    }
+    if (!exited) {
+      const error = new Error('Spider 宿主强制终止后未确认退出')
+      this.unconfirmedChild = child
+      this.stopFailure = error
+      throw error
+    }
+    this.unconfirmedChild = null
+    this.stopFailure = null
+    if (workerStopError) throw workerStopError
+  }
+
+  async close(): Promise<void> {
+    this.closed = true
+    this.closing.abort(new DOMException('Spider 宿主已关闭', 'AbortError'))
+    try {
+      await this.stop()
+    } catch (error) {
+      this.closed = false
+      this.closing = new AbortController()
+      this.stoppingController = new AbortController()
+      throw error
+    }
   }
 
   /** 只验证 JVM 与宿主协议能跑通，不加载任何站点 */
@@ -357,8 +618,6 @@ interface SpiderArtifacts {
   jar: string
   raw: string
 }
-
-const preparing = new Map<string, Promise<SpiderArtifacts>>()
 
 /** 缓存键必须和 prepareSpiderJar 的计算方式一致 */
 export function spiderCacheKey(site: Pick<Site, 'sourceId' | 'jar'>): string {
@@ -388,109 +647,320 @@ function zipStart(buffer: Buffer): number {
   return -1
 }
 
+function hasValidZipStructure(buffer: Buffer): boolean {
+  const minEndRecordSize = 22
+  if (buffer.length < minEndRecordSize) return false
+
+  const firstEndRecord = Math.max(0, buffer.length - minEndRecordSize - 0xffff)
+  let endRecord = -1
+  for (let offset = buffer.length - minEndRecordSize; offset >= firstEndRecord; offset--) {
+    if (buffer.readUInt32LE(offset) !== 0x06054b50) continue
+    const commentLength = buffer.readUInt16LE(offset + 20)
+    if (offset + minEndRecordSize + commentLength === buffer.length) {
+      endRecord = offset
+      break
+    }
+  }
+  if (endRecord < 0) return false
+
+  const disk = buffer.readUInt16LE(endRecord + 4)
+  const directoryDisk = buffer.readUInt16LE(endRecord + 6)
+  const entriesOnDisk = buffer.readUInt16LE(endRecord + 8)
+  const entryCount = buffer.readUInt16LE(endRecord + 10)
+  const directorySize = buffer.readUInt32LE(endRecord + 12)
+  const directoryStart = buffer.readUInt32LE(endRecord + 16)
+  if (
+    disk !== 0 ||
+    directoryDisk !== 0 ||
+    entriesOnDisk === 0 ||
+    entriesOnDisk !== entryCount ||
+    entryCount === 0xffff ||
+    directorySize === 0xffffffff ||
+    directoryStart === 0xffffffff
+  ) {
+    return false
+  }
+
+  const directoryEnd = directoryStart + directorySize
+  if (directoryEnd !== endRecord) return false
+
+  let cursor = directoryStart
+  for (let index = 0; index < entryCount; index++) {
+    if (cursor + 46 > directoryEnd || buffer.readUInt32LE(cursor) !== 0x02014b50) return false
+
+    const compressedSize = buffer.readUInt32LE(cursor + 20)
+    const uncompressedSize = buffer.readUInt32LE(cursor + 24)
+    const nameLength = buffer.readUInt16LE(cursor + 28)
+    const extraLength = buffer.readUInt16LE(cursor + 30)
+    const commentLength = buffer.readUInt16LE(cursor + 32)
+    const diskStart = buffer.readUInt16LE(cursor + 34)
+    const localHeader = buffer.readUInt32LE(cursor + 42)
+    const next = cursor + 46 + nameLength + extraLength + commentLength
+    // ZIP64 sizes need their extra-field values checked; this validator only handles 32-bit entries.
+    if (
+      next > directoryEnd ||
+      diskStart !== 0 ||
+      compressedSize === 0xffffffff ||
+      uncompressedSize === 0xffffffff ||
+      localHeader === 0xffffffff ||
+      localHeader + 30 > directoryStart ||
+      buffer.readUInt32LE(localHeader) !== 0x04034b50
+    ) {
+      return false
+    }
+
+    const localNameLength = buffer.readUInt16LE(localHeader + 26)
+    const localExtraLength = buffer.readUInt16LE(localHeader + 28)
+    const localData = localHeader + 30 + localNameLength + localExtraLength
+    if (
+      localData > directoryStart ||
+      localData + compressedSize > directoryStart
+    ) {
+      return false
+    }
+    cursor = next
+  }
+
+  if (cursor === directoryEnd) return true
+  return (
+    cursor + 6 <= directoryEnd &&
+    buffer.readUInt32LE(cursor) === 0x05054b50 &&
+    cursor + 6 + buffer.readUInt16LE(cursor + 4) === directoryEnd
+  )
+}
+
 function looksConverted(buffer: Buffer): boolean {
   const text = buffer.toString('latin1')
   return !text.includes('classes.dex') && text.includes('.class')
 }
 
-async function runDex2Jar(input: string, output: string): Promise<void> {
+let conversionSequence = 0
+let fishGuardInputSequence = 0
+
+async function runDex2Jar(input: string, output: string, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted()
   const lib = findDexToolsLib()
+  const tempOutput = `${output}.${process.pid}.${Date.now()}.${++conversionSequence}.tmp`
+  await fs.unlink(tempOutput).catch(() => undefined)
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
       javaExe(),
-      ['-cp', join(lib, '*'), 'com.googlecode.dex2jar.tools.Dex2jarCmd', '-f', input, '-o', output],
+      ['-cp', join(lib, '*'), 'com.googlecode.dex2jar.tools.Dex2jarCmd', '-f', input, '-o', tempOutput],
       { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] }
     )
+    const tracked = trackChild(child)
     let stderr = ''
+    let terminationError: Error | undefined
+    let settled = false
+    let terminationTimer: NodeJS.Timeout | undefined
+    const timer = setTimeout(() => terminate(new Error('dex2jar 转换超时')), 90_000)
+    const cleanup = (): void => {
+      clearTimeout(timer)
+      if (terminationTimer) clearTimeout(terminationTimer)
+      signal?.removeEventListener('abort', abort)
+    }
+    const removeTempOutput = async (): Promise<void> => {
+      await fs.unlink(tempOutput).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      })
+    }
+    const finish = (error?: Error, processStillRunning = false): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      void (async () => {
+        try {
+          if (error) {
+            if (!processStillRunning) await removeTempOutput()
+            reject(error)
+            return
+          }
+          const converted = await fs.readFile(tempOutput)
+          if (!hasValidZipStructure(converted) || !looksConverted(converted)) {
+            throw new Error('dex2jar 输出不是有效的转换 jar')
+          }
+          await fs.rename(tempOutput, output)
+          resolve()
+        } catch (failure) {
+          if (!processStillRunning) await removeTempOutput().catch(() => undefined)
+          reject(failure)
+        } finally {
+          if (!processStillRunning) tracked.finish()
+        }
+      })()
+    }
+    const terminate = (error: Error): void => {
+      if (terminationError) return
+      terminationError = error
+      if (child.exitCode !== null || child.signalCode !== null) {
+        finish(error)
+        return
+      }
+      try {
+        child.kill()
+      } catch (killError) {
+        terminationError = new Error(`${error.message}；终止子进程失败`, { cause: killError })
+      }
+      const terminationFailure = terminationError ?? error
+      terminationTimer = setTimeout(() => {
+        finish(new Error(`${terminationFailure.message}；未确认 dex2jar 子进程退出`), true)
+      }, CHILD_EXIT_TIMEOUT)
+    }
+    const abort = (): void => terminate(signal?.reason instanceof Error
+      ? signal.reason
+      : new DOMException('Spider 宿主已关闭', 'AbortError'))
     child.stderr.on('data', (chunk: Buffer) => {
       stderr += chunk.toString()
     })
-    const timer = setTimeout(() => {
-      child.kill()
-      reject(new Error('dex2jar 转换超时'))
-    }, 90_000)
     child.once('error', (error) => {
-      clearTimeout(timer)
-      reject(error)
+      if (terminationError) return
+      finish(error)
     })
     child.once('exit', (code) => {
-      clearTimeout(timer)
-      if (code === 0 && existsSync(output)) resolve()
-      else {
-        void fs.unlink(output).catch(() => undefined)
-        reject(new Error(`dex2jar 转换失败（${code}）：${stderr.slice(-400)}`))
+      if (settled) {
+        void removeTempOutput().then(
+          () => tracked.finish(),
+          (error: unknown) => {
+            tracked.finish()
+            if (process.env.SPIDER_DEBUG) console.warn('[spider] dex2jar 临时文件清理失败：', error)
+          }
+        )
+      } else if (terminationError) {
+        finish(terminationError)
+      } else if (code === 0 && existsSync(tempOutput)) {
+        finish()
+      } else {
+        finish(new Error(`dex2jar 转换失败（${code}）：${stderr.slice(-400)}`))
       }
     })
+    signal?.addEventListener('abort', abort, { once: true })
+    if (signal?.aborted) abort()
   })
 }
 
-async function prepareSpiderJar(site: Site): Promise<SpiderArtifacts> {
+let cacheMaintenanceCount = 0
+let cacheMaintenanceTail: Promise<void> = Promise.resolve()
+
+function withCacheMaintenance<T>(work: () => Promise<T>): Promise<T> {
+  cacheMaintenanceCount++
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const previous = cacheMaintenanceTail
+  cacheMaintenanceTail = previous.then(() => gate)
+  return previous.then(async () => {
+    try {
+      return await work()
+    } finally {
+      cacheMaintenanceCount--
+      release()
+    }
+  })
+}
+
+async function prepareSpiderJar(site: Site, signal?: AbortSignal): Promise<SpiderArtifacts> {
+  while (cacheMaintenanceCount > 0) {
+    await waitWithSignal(cacheMaintenanceTail, signal)
+  }
+  signal?.throwIfAborted()
+  const key = spiderCacheKey(site)
+  return waitForSharedTask(preparing, key, (taskSignal) => prepareSpiderJarWork(site, taskSignal), signal)
+}
+
+const preparing = new Map<string, SharedTask<SpiderArtifacts>>()
+
+async function prepareSpiderJarWork(site: Site, signal: AbortSignal): Promise<SpiderArtifacts> {
   const raw = (site.jar ?? '').trim()
   if (!raw) throw new Error('配置没有提供 spider 文件')
   const key = spiderCacheKey(site)
-  const existing = preparing.get(key)
-  if (existing) return existing
-
-  const task = (async (): Promise<SpiderArtifacts> => {
-    const dir = join(app.getPath('userData'), 'spider-cache')
-    await fs.mkdir(dir, { recursive: true })
-    const output = join(dir, `${key}.jar`)
-    const rawCache = join(dir, `${key}.raw.zip`)
-    if (existsSync(output) && existsSync(rawCache)) {
-      const stat = await fs.stat(output)
-      if (stat.size > 0) return { jar: output, raw: rawCache }
+  const dir = join(app.getPath('userData'), 'spider-cache')
+  await fs.mkdir(dir, { recursive: true })
+  signal.throwIfAborted()
+  const output = join(dir, `${key}.jar`)
+  const rawCache = join(dir, `${key}.raw.zip`)
+  if (existsSync(output) && existsSync(rawCache)) {
+    const [cachedJar, cachedRaw] = await Promise.all([
+      fs.readFile(output),
+      fs.readFile(rawCache)
+    ])
+    signal.throwIfAborted()
+    if (
+      hasValidZipStructure(cachedRaw) &&
+      hasValidZipStructure(cachedJar) &&
+      looksConverted(cachedJar)
+    ) {
+      return { jar: output, raw: rawCache }
     }
-
-    let input = raw
-    if (!/^[a-zA-Z]:[\\/]|^\//.test(raw)) {
-      const download = join(dir, `${key}.download`)
-      if (!existsSync(download)) {
-        const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), 60_000)
-        try {
-          const response = await fetch(raw.replace(/;md5;.*$/i, ''), {
-            signal: controller.signal,
-            headers: { 'User-Agent': 'Mozilla/5.0' }
-          })
-          if (!response.ok) throw new Error(`下载 spider 失败：HTTP ${response.status}`)
-          await fs.writeFile(download, Buffer.from(await response.arrayBuffer()))
-        } finally {
-          clearTimeout(timer)
-        }
-      }
-      input = download
-    }
-
-    const buffer = await fs.readFile(input)
-    const start = zipStart(buffer)
-    if (start < 0) throw new Error('spider 文件不是有效的 zip/dex')
-    const normalized = buffer.subarray(start)
-    await fs.writeFile(rawCache, normalized)
-    if (looksConverted(normalized)) return { jar: rawCache, raw: rawCache }
-
-    await runDex2Jar(rawCache, output)
-    return { jar: output, raw: rawCache }
-  })()
-
-  preparing.set(key, task)
-  try {
-    return await task
-  } finally {
-    preparing.delete(key)
+    await fs.unlink(output).catch(() => undefined)
   }
+
+  let input = raw
+  const downloaded = !/^[a-zA-Z]:[\\/]|^\//.test(raw)
+  if (downloaded) {
+    const download = join(dir, `${key}.download`)
+    if (!existsSync(download)) {
+      let ownsDownload = true
+      const controller = new AbortController()
+      const abortFromClose = (): void => controller.abort(signal.reason)
+      signal.addEventListener('abort', abortFromClose, { once: true })
+      const timer = setTimeout(() => controller.abort(), 60_000)
+      try {
+        signal.throwIfAborted()
+        const response = await fetch(raw.replace(/;md5;.*$/i, ''), {
+          signal: controller.signal,
+          headers: { 'User-Agent': 'Mozilla/5.0' }
+        })
+        if (!response.ok) throw new Error(`下载 spider 失败：HTTP ${response.status}`)
+        const body = await response.arrayBuffer()
+        signal.throwIfAborted()
+        await fs.writeFile(download, Buffer.from(body))
+        signal.throwIfAborted()
+        ownsDownload = false
+      } catch (error) {
+        if (ownsDownload) await fs.unlink(download).catch(() => undefined)
+        throw error
+      } finally {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', abortFromClose)
+      }
+    }
+    input = download
+  }
+
+  signal.throwIfAborted()
+  const buffer = await fs.readFile(input)
+  signal.throwIfAborted()
+  const start = zipStart(buffer)
+  const normalized = start < 0 ? Buffer.alloc(0) : buffer.subarray(start)
+  if (start < 0 || !hasValidZipStructure(normalized)) {
+    if (downloaded) {
+      await Promise.all([
+        fs.unlink(input).catch(() => undefined),
+        fs.unlink(rawCache).catch(() => undefined)
+      ])
+    }
+    throw new Error('spider 文件不是有效的 zip/dex')
+  }
+  await fs.writeFile(rawCache, normalized)
+  signal.throwIfAborted()
+  if (looksConverted(normalized)) return { jar: rawCache, raw: rawCache }
+
+  await runDex2Jar(rawCache, output, signal)
+  return { jar: output, raw: rawCache }
 }
 
-const guardJars = new Map<string, Promise<boolean>>()
+const guardJars = new Map<string, { digest: string; promise: Promise<boolean> }>()
 
-async function isFishGuardJar(path: string): Promise<boolean> {
+async function isFishGuardJar(path: string): Promise<{ digest: string; encrypted: boolean }> {
+  const buffer = await fs.readFile(path)
+  const digest = createHash('sha256').update(buffer).digest('hex')
   const existing = guardJars.get(path)
-  if (existing) return existing
-  const task = fs.readFile(path).then((buffer) =>
+  if (existing?.digest === digest) return { digest, encrypted: await existing.promise }
+  const promise = Promise.resolve(
     buffer.includes(Buffer.from('FishGuard-v8.so')) ||
     buffer.includes(Buffer.from('FishGuard-v7.so'))
-  ).catch(() => false)
-  guardJars.set(path, task)
-  return task
+  )
+  guardJars.set(path, { digest, promise })
+  return { digest, encrypted: await promise }
 }
 
 function looksEncryptedExt(ext: string): boolean {
@@ -499,9 +969,28 @@ function looksEncryptedExt(ext: string): boolean {
   return !/^[{[]/.test(text) && !/^https?:\/\//i.test(text)
 }
 
-async function runFishGuardBridge(rawPath: string, ext: string, dir: string, key: string): Promise<string> {
-  const inputFile = join(dir, `${key}.ext.input`)
+async function runFishGuardBridge(rawPath: string, ext: string, dir: string, key: string, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted()
+  const inputFile = join(dir, `${key}.${process.pid}.${++fishGuardInputSequence}.ext.input`)
+  let tracked: TrackedChild | undefined
+  let childClosed = false
+  let cleanupComplete = false
+  let cleanupStarted = false
   await fs.writeFile(inputFile, ext, 'utf8')
+  const removeInputFile = async (): Promise<void> => {
+    try {
+      await fs.unlink(inputFile)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn('[spider] FishGuard 输入文件清理失败：', error)
+      }
+    }
+  }
+  const cleanupAfterChildClose = (): void => {
+    if (!cleanupComplete || !childClosed || cleanupStarted) return
+    cleanupStarted = true
+    void removeInputFile().finally(() => tracked?.finish())
+  }
   try {
     const classpath = `${join(hostRoot(), 'unidbg-out')};${join(hostRoot(), 'unidbg-libs', '*')}`
     return await new Promise<string>((resolve, reject) => {
@@ -517,55 +1006,106 @@ async function runFishGuardBridge(rawPath: string, ext: string, dir: string, key
         '--input-file',
         inputFile
       ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      tracked = trackChild(child)
+      child.once('close', () => {
+        childClosed = true
+        cleanupAfterChildClose()
+      })
       let stdout = ''
       let stderr = ''
-      const timer = setTimeout(() => {
-        child.kill()
-        reject(new Error('FishGuard 解密超时'))
-      }, 90_000)
+      let terminationError: Error | undefined
+      let settled = false
+      let terminationTimer: NodeJS.Timeout | undefined
+      const timer = setTimeout(() => terminate(new Error('FishGuard 解密超时')), 90_000)
+      const cleanup = (): void => {
+        clearTimeout(timer)
+        if (terminationTimer) clearTimeout(terminationTimer)
+        signal?.removeEventListener('abort', abort)
+      }
+      const finish = (error?: Error, result?: string): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        if (error) reject(error)
+        else resolve(result ?? '')
+      }
+      const terminate = (error: Error): void => {
+        if (terminationError) return
+        terminationError = error
+        if (child.exitCode !== null || child.signalCode !== null) {
+          finish(error)
+          return
+        }
+        try {
+          child.kill()
+        } catch (killError) {
+          terminationError = new Error(`${error.message}；终止 FishGuard 子进程失败`, { cause: killError })
+        }
+        const terminationFailure = terminationError ?? error
+        terminationTimer = setTimeout(() => {
+          finish(new Error(`${terminationFailure.message}；未确认 FishGuard 子进程退出`))
+        }, CHILD_EXIT_TIMEOUT)
+      }
+      const abort = (): void => terminate(signal?.reason instanceof Error
+        ? signal.reason
+        : new DOMException('Spider 宿主已关闭', 'AbortError'))
       child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8') })
       child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8') })
       child.once('error', (error) => {
-        clearTimeout(timer)
-        reject(error)
+        if (terminationError) return
+        finish(error)
       })
       child.once('exit', (code) => {
-        clearTimeout(timer)
+        if (terminationError) {
+          finish(terminationError)
+          return
+        }
         const line = stdout.split(/\r?\n/).reverse().find((item) => item.trim().startsWith('{"ok"'))
         if (!line) {
-          reject(new Error(`FishGuard 解密失败（${code}）：${stderr.slice(-300)}`))
+          finish(new Error(`FishGuard 解密失败（${code}）：${stderr.slice(-300)}`))
           return
         }
         try {
           const payload = JSON.parse(line) as { ok: boolean; text?: string; error?: string }
           if (!payload.ok || typeof payload.text !== 'string') {
-            reject(new Error(payload.error || 'FishGuard 解密返回失败'))
+            finish(new Error(payload.error || 'FishGuard 解密返回失败'))
             return
           }
-          resolve(payload.text)
+          finish(undefined, payload.text)
         } catch (error) {
-          reject(error as Error)
+          finish(error as Error)
         }
       })
+      signal?.addEventListener('abort', abort, { once: true })
+      if (signal?.aborted) abort()
     })
   } finally {
-    await fs.unlink(inputFile).catch(() => undefined)
+    cleanupComplete = true
+    if (!tracked || childClosed) {
+      cleanupStarted = true
+      await removeInputFile()
+      tracked?.finish()
+    }
   }
 }
 
-async function prepareSiteExt(site: Site, rawPath: string): Promise<string> {
+async function prepareSiteExt(site: Site, rawPath: string, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted()
   const ext = (site.ext ?? '').trim()
   if (!looksEncryptedExt(ext)) return ext
   try {
-    if (!(await isFishGuardJar(rawPath))) return ext
+    const guard = await isFishGuardJar(rawPath)
+    if (!guard.encrypted) return ext
     const dir = join(app.getPath('userData'), 'spider-cache')
-    const key = createHash('md5').update(`${rawPath}|${ext}`).digest('hex')
+    const key = `${spiderCacheKey(site)}.${createHash('md5').update(`${guard.digest}|${ext}`).digest('hex')}`
     const cache = join(dir, `${key}.ext.txt`)
     if (existsSync(cache)) return (await fs.readFile(cache, 'utf8')).trim()
-    const result = await runFishGuardBridge(rawPath, ext, dir, key)
+    const result = await runFishGuardBridge(rawPath, ext, dir, key, signal)
+    signal?.throwIfAborted()
     await fs.writeFile(cache, result, 'utf8')
     return result
   } catch (error) {
+    if (signal?.aborted) throw signal.reason
     if (process.env.SPIDER_DEBUG) console.warn('[spider] ext 解密失败，继续用原 ext：', error)
     return ext
   }
@@ -688,6 +1228,11 @@ export async function stopSpiderHost(): Promise<void> {
   await host.stop()
 }
 
+/** 应用关停时永久关闭宿主，并拒绝等待中的调用重新拉起 JVM。 */
+export async function closeSpiderHost(): Promise<void> {
+  await host.close()
+}
+
 /** 读取 spider-cache 目录与每个 Spider 站点的 jar 哈希；不启动 JVM。 */
 export async function getSpiderCacheInfo(sites: Site[]): Promise<SpiderCacheInfo> {
   const dir = join(app.getPath('userData'), 'spider-cache')
@@ -755,33 +1300,40 @@ export async function getSpiderCacheInfo(sites: Site[]): Promise<SpiderCacheInfo
  * 上文件仍被 classloader 占用。
  */
 export async function clearSpiderCache(sites: Site[], siteKey?: string): Promise<SpiderCacheInfo> {
-  await host.stop()
-  const dir = join(app.getPath('userData'), 'spider-cache')
-  const selected = siteKey ? sites.filter((site) => site.key === siteKey) : sites
-  if (siteKey && !selected.length) return getSpiderCacheInfo(sites)
-  const keys = new Set(
-    selected.filter((site) => site.spiderClass && site.jar).map((site) => spiderCacheKey(site))
-  )
-  let entries: string[] = []
-  try {
-    entries = await fs.readdir(dir)
-  } catch {
-    return getSpiderCacheInfo(sites)
-  }
-  for (const name of entries) {
-    const matches = !siteKey || [...keys].some((key) => name.startsWith(key))
-    if (!matches) continue
-    const path = join(dir, name)
-    for (let attempt = 0; attempt < 8; attempt++) {
-      try {
-        await fs.unlink(path)
-        break
-      } catch {
-        await new Promise((resolve) => setTimeout(resolve, 250))
+  return withCacheMaintenance(async () => {
+    await host.stop()
+    const dir = join(app.getPath('userData'), 'spider-cache')
+    const selected = siteKey ? sites.filter((site) => site.key === siteKey) : sites
+    if (siteKey && !selected.length) return getSpiderCacheInfo(sites)
+    const keys = new Set(
+      selected.filter((site) => site.spiderClass && site.jar).map((site) => spiderCacheKey(site))
+    )
+    if (siteKey) {
+      for (const key of keys) guardJars.delete(join(dir, `${key}.raw.zip`))
+    } else {
+      guardJars.clear()
+    }
+    let entries: string[] = []
+    try {
+      entries = await fs.readdir(dir)
+    } catch {
+      return getSpiderCacheInfo(sites)
+    }
+    for (const name of entries) {
+      const matches = !siteKey || [...keys].some((key) => name.startsWith(key))
+      if (!matches) continue
+      const path = join(dir, name)
+      for (let attempt = 0; attempt < 8; attempt++) {
+        try {
+          await fs.unlink(path)
+          break
+        } catch {
+          await new Promise((resolve) => setTimeout(resolve, 250))
+        }
       }
     }
-  }
-  return getSpiderCacheInfo(sites)
+    return getSpiderCacheInfo(sites)
+  })
 }
 
 /** 失败分类。只按错误文本归类，不把未知错误硬塞成某个已知类型。 */

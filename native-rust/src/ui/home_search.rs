@@ -3,6 +3,8 @@ use crate::dedupe;
 use std::collections::{HashMap, HashSet};
 use tokio_util::sync::CancellationToken;
 
+const SEARCH_PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(75);
+
 #[component]
 pub(super) fn Home() -> Element {
     let ui = use_context::<Ui>();
@@ -326,6 +328,33 @@ impl BrowseState {
     }
 }
 
+fn apply_search_progress(
+    mut ui: Ui,
+    mut done: Signal<usize>,
+    mut total: Signal<usize>,
+    pending: &mut Vec<(Value, usize, usize)>,
+) {
+    let Some((_, next_done, next_total)) = pending.last() else {
+        return;
+    };
+    let (next_done, next_total) = (*next_done, *next_total);
+    {
+        let mut results = ui.results.write();
+        for (result, _, _) in pending.drain(..) {
+            if let Some(old) = results
+                .iter_mut()
+                .find(|value| value["siteKey"] == result["siteKey"])
+            {
+                *old = result;
+            } else {
+                results.push(result);
+            }
+        }
+    }
+    done.set(next_done);
+    total.set(next_total);
+}
+
 #[component]
 pub(super) fn Search(keyword: String) -> Element {
     let mut ui = use_context::<Ui>();
@@ -401,30 +430,43 @@ pub(super) fn Search(keyword: String) -> Element {
             });
             let task = catalogue.search(&wd, json!({}), Some(progress));
             tokio::pin!(task);
+            let mut pending_progress = Vec::new();
+            let mut first_progress = true;
+            let progress_flush = tokio::time::sleep(SEARCH_PROGRESS_INTERVAL);
+            tokio::pin!(progress_flush);
             loop {
                 tokio::select! {
                     result = &mut task => {
-                        if let Some(result) = ui.report(result) {
-                            ui.results.set(array(&result["results"]));
-                            total.set(number(&result["total"], 0.0) as usize);
-                            done.set(ui.results.peek().len());
-                            if result["cancelled"] == false
-                                && catalogue.sources.revision() == revision
-                            {
-                                ui.search_key.set(Some((wd.clone(), revision)));
+                        match ui.report(result) {
+                            Some(result) => {
+                                pending_progress.clear();
+                                ui.results.set(array(&result["results"]));
+                                total.set(number(&result["total"], 0.0) as usize);
+                                done.set(ui.results.peek().len());
+                                if result["cancelled"] == false
+                                    && catalogue.sources.revision() == revision
+                                {
+                                    ui.search_key.set(Some((wd.clone(), revision)));
+                                }
                             }
+                            None => apply_search_progress(ui, done, total, &mut pending_progress),
                         }
                         break;
                     }
-                    Some((result, n, all)) = receive.recv() => {
-                        let mut results = ui.results.write();
-                        if let Some(old) = results.iter_mut().find(|v| v["siteKey"] == result["siteKey"]) {
-                            *old = result;
-                        } else {
-                            results.push(result);
+                    Some(progress) = receive.recv() => {
+                        let start_flush = !first_progress && pending_progress.is_empty();
+                        pending_progress.push(progress);
+                        if first_progress {
+                            apply_search_progress(ui, done, total, &mut pending_progress);
+                            first_progress = false;
+                        } else if start_flush {
+                            progress_flush.as_mut().reset(
+                                tokio::time::Instant::now() + SEARCH_PROGRESS_INTERVAL
+                            );
                         }
-                        done.set(n);
-                        total.set(all);
+                    }
+                    _ = &mut progress_flush, if !pending_progress.is_empty() => {
+                        apply_search_progress(ui, done, total, &mut pending_progress);
                     }
                 }
             }
@@ -582,12 +624,24 @@ mod search_cache_tests {
             &self,
             include_ready: bool,
         ) -> (tempfile::TempDir, VirtualDom, Ui) {
+            self.build_with_ready_sources(usize::from(include_ready))
+        }
+
+        fn build_with_ready_sources(
+            &self,
+            ready_count: usize,
+        ) -> (tempfile::TempDir, VirtualDom, Ui) {
             test_support::build_with_store(harness, |store| {
                 let mut sites = vec![
                     json!({"key":"cms","name":"搜索测试","type":"cms","api":format!("{}/cms",self.address)}),
                 ];
-                if include_ready {
-                    sites.push(json!({"key":"ready","name":"已完成片源","type":"cms","api":format!("{}/cms?ready=1",self.address)}));
+                for index in 0..ready_count {
+                    sites.push(json!({
+                        "key":if index == 0 { "ready".to_owned() } else { format!("ready-{index}") },
+                        "name":format!("已完成片源 {index}"),
+                        "type":"cms",
+                        "api":format!("{}/cms?ready=1",self.address)
+                    }));
                 }
                 store.write("sources", &json!([{"id":"s","enabled":true,"url":format!("{}/config",self.address),"raw":{"sites":sites}}])).unwrap();
             })
@@ -721,6 +775,33 @@ mod search_cache_tests {
             "顶层失败仍保留已经显示的片源"
         );
         assert!(ui.search_key.peek().is_none(), "失败后的部分结果不得缓存");
+    }
+
+    #[tokio::test]
+    async fn fast_search_progress_is_batched_while_first_and_final_results_remain_visible() {
+        let fixture = Fixture::new().await;
+        let (_folder, mut dom, ui) = fixture.build_with_ready_sources(4);
+        reopen(&mut dom, ui, "slow");
+
+        settle(&mut dom, |_| {
+            fixture.calls.load(Ordering::SeqCst) == 5 && !ui.results.peek().is_empty()
+        })
+        .await;
+        settle(&mut dom, |_| ui.results.peek().len() == 4).await;
+        assert!(
+            searching(&dom),
+            "慢站点仍在运行时，快速站点的批量结果应先显示"
+        );
+        assert!(
+            test_support::rendered(&dom)
+                .text
+                .contains("4/5 个站点有响应"),
+            "批量进度计数必须跟上最后一个已合并站点"
+        );
+
+        fixture.release.add_permits(1);
+        settle(&mut dom, |dom| !searching(dom)).await;
+        assert_eq!(ui.results.peek().len(), 5);
     }
 }
 

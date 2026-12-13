@@ -12,6 +12,7 @@ import { getSettings } from './settings'
 import { getParsed, listSources } from './sources'
 import { classifySpiderFailure, prewarmSpider, spiderCall, spiderSearch } from './spider'
 import { readStore, writeStore } from './store'
+import { shutdownMutationGate } from './shutdown'
 
 const NAME = 'sites'
 
@@ -106,7 +107,9 @@ export async function setSiteEnabled(key: string, enabled: boolean): Promise<voi
   await writeOverrides(map)
   if (enabled) {
     const site = (await getSites()).find((item) => item.key === key)
-    if (site?.spiderClass) void prewarmSpider(site).catch(() => undefined)
+    if (site?.spiderClass) {
+      void shutdownMutationGate.run(() => prewarmSpider(site)).catch(() => undefined)
+    }
   }
 }
 

@@ -1,12 +1,25 @@
 use super::*;
 use std::collections::HashSet;
 
-fn channels(data: &Value, group: &str, word: &str) -> Vec<Value> {
+const LIVE_CHANNEL_PAGE_SIZE: usize = 100;
+
+fn selected_group(groups: &[Value], group: &str) -> String {
+    groups
+        .iter()
+        .find(|value| s(value, "name") == group)
+        .or_else(|| groups.first())
+        .map(|value| s(value, "name"))
+        .unwrap_or_default()
+}
+
+fn channels<'a>(data: &'a Value, group: &str, word: &str) -> Vec<&'a Value> {
     let word = word.trim().to_lowercase();
-    array(&data["groups"])
-        .into_iter()
-        .filter(|v| !word.is_empty() || group.is_empty() || s(v, "name") == group)
-        .flat_map(|v| array(&v["channels"]))
+    let groups = data["groups"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let group = selected_group(groups, group);
+    groups
+        .iter()
+        .filter(|v| !word.is_empty() || s(v, "name") == group)
+        .flat_map(|v| v["channels"].as_array().into_iter().flatten())
         .filter(|v| word.is_empty() || s(v, "name").to_lowercase().contains(&word))
         .collect()
 }
@@ -71,14 +84,12 @@ pub(super) fn LivePage() -> Element {
     let mut picking = use_signal(|| false);
     let mut pick_generation = use_signal(|| 0u64);
     let scroll_completed = use_signal(|| 0u64);
+    let mut visible_count = use_signal(|| LIVE_CHANNEL_PAGE_SIZE);
     let mut show_dead = use_signal(|| false);
     use_effect(move || {
-        if let Some(Ok(data)) = live.read().as_ref() {
-            let groups = array(&data["groups"]);
-            if !groups.iter().any(|v| s(v, "name") == *group.peek()) {
-                group.set(groups.first().map(|v| s(v, "name")).unwrap_or_default());
-            }
+        if let Some(Ok(_)) = live.read().as_ref() {
             warmed.set(HashSet::new());
+            visible_count.set(LIVE_CHANNEL_PAGE_SIZE);
             if let Some(table) = ui.report(ui.backend().live.health()) {
                 health.set(table);
             }
@@ -111,24 +122,38 @@ pub(super) fn LivePage() -> Element {
         .and_then(|v| v.as_ref().ok())
         .cloned()
         .unwrap_or(Value::Null);
-    let groups = array(&data["groups"]);
+    let groups = data["groups"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let list = channels(&data, &group.read(), &keyword.read());
+    let active_group = selected_group(groups, &group.read());
     let hidden = list
         .iter()
         .filter(|v| health_of(v, &health.read()) == (0, 0))
         .count();
+    let shown_total = if *show_dead.read() {
+        list.len()
+    } else {
+        list.len() - hidden
+    };
     let shown: Vec<_> = list
         .iter()
         .filter(|v| *show_dead.read() || health_of(v, &health.read()) != (0, 0))
-        .cloned()
+        .take(*visible_count.read())
         .collect();
+    let remaining = shown_total.saturating_sub(shown.len());
     let failed: Vec<_> = array(&data["sources"])
         .into_iter()
         .filter(|v| !s(v, "error").is_empty())
         .collect();
-    let count: usize = groups.iter().map(|v| array(&v["channels"]).len()).sum();
+    let count: usize = groups
+        .iter()
+        .map(|v| v["channels"].as_array().map_or(0, Vec::len))
+        .sum();
     let loading = result.is_none();
-    let recheck = list.clone();
+    let recheck: Vec<_> = list
+        .iter()
+        .take(60)
+        .map(|channel| (*channel).clone())
+        .collect();
     rsx! {
         div { class: "page",
             div { class: "page-head",
@@ -153,15 +178,15 @@ pub(super) fn LivePage() -> Element {
             if !loading && groups.is_empty() { Empty{title:"直播源里没有解析出频道",desc:"可能是源已失效，点右上角「重新拉取」再试一次。",button{class:"btn btn-primary",onclick:move |_|ui.go(Page::Settings),"管理配置源"}} }
             if !groups.is_empty() {
                 div {class:"live-layout",
-                    aside{class:"live-groups",div{class:"live-search",Icon{name:"search",size:14}input{class:"input",placeholder:"搜频道名",value:"{keyword}",oninput:move |e|keyword.set(e.value())}}
-                        div{class:"live-group-list",for item in groups {{ let name=s(&item,"name"); rsx!{
-                            button{class:if keyword.read().is_empty() && *group.read()==name {"live-group active"}else{"live-group"},onclick:move |_|{keyword.set(String::new());group.set(name.clone());},span{class:"grow truncate",{s(&item,"name")}}span{class:"live-group-count",{array(&item["channels"]).len().to_string()}}}
+                    aside{class:"live-groups",div{class:"live-search",Icon{name:"search",size:14}input{class:"input",placeholder:"搜频道名",value:"{keyword}",oninput:move |e|{visible_count.set(LIVE_CHANNEL_PAGE_SIZE);keyword.set(e.value());}}}
+                        div{class:"live-group-list",for item in groups {{ let name=s(item,"name"); rsx!{
+                            button{class:if keyword.read().is_empty() && active_group==name {"live-group active"}else{"live-group"},onclick:move |_|{visible_count.set(LIVE_CHANNEL_PAGE_SIZE);keyword.set(String::new());group.set(name.clone());},span{class:"grow truncate",{s(item,"name")}}span{class:"live-group-count",{item["channels"].as_array().map_or(0,Vec::len).to_string()}}}
                         }}}}
                     }
                     div{class:"live-main",
                         if !picked.read().is_null(){LiveStage{key:"{picked}-{line}",channel:picked.read().clone(),line_index:line,health,picking:*picking.read(),pick_generation,scroll_completed}}
-                        div{class:"live-channels-head",span{"共 {list.len()} 个频道" if hidden>0{" · 其中 {hidden} 个没探到可用线路"}}span{class:"grow"}if hidden>0||*show_dead.read(){button{class:"btn btn-ghost btn-sm",onclick:move |_|show_dead.toggle(),if *show_dead.read(){"隐藏这 {hidden} 个不可用"}else{"显示 {hidden} 个不可用"}}}}
-                        div{class:"live-channels",for channel in shown {{let channel2=channel.clone();let (ok,unknown)=health_of(&channel,&health.read());let dead=ok==0&&unknown==0;rsx!{
+                        div{class:"live-channels-head",span{"共 {list.len()} 个频道" if hidden>0{" · 其中 {hidden} 个没探到可用线路"}}span{class:"grow"}if hidden>0||*show_dead.read(){button{class:"btn btn-ghost btn-sm",onclick:move |_|{show_dead.toggle();visible_count.set(LIVE_CHANNEL_PAGE_SIZE);},if *show_dead.read(){"隐藏这 {hidden} 个不可用"}else{"显示 {hidden} 个不可用"}}}}
+                        div{class:"live-channels",for channel in shown {{let channel2=(*channel).clone();let (ok,unknown)=health_of(channel,&health.read());let dead=ok==0&&unknown==0;rsx!{
                             button{class:format!("live-channel{}{}",if picked.read()["name"]==channel["name"]{" active"}else{""},if dead{" is-dead"}else{""}),onclick:move |_|{
                                 pick_generation+=1;let generation=*pick_generation.peek();let channel=channel2.clone();picked.set(channel.clone());line.set(0);picking.set(false);
                                 let urls=array(&channel["urls"]);let known=urls.iter().position(|v|health.peek()[s(v,"url")]["ok"]==true);
@@ -169,12 +194,389 @@ pub(super) fn LivePage() -> Element {
                                     let targets:Vec<_>=urls.iter().map(|v|s(v,"url")).filter(|v|crate::http::is_http_url(v)).collect();
                                     if !targets.is_empty(){picking.set(true);spawn(async move{let result=ui.backend().live.probe(&targets,false).await;if generation==*pick_generation.peek(){if let Some(table)=ui.report(result){if let Some(index)=urls.iter().position(|v|table[s(v,"url")]["ok"]==true){line.set(index);}else{ui.notify(format!("{}：{} 条线路都没拉起来，可以换一个频道试试",s(&channel,"name"),targets.len()),"warn");}health.set(table);}picking.set(false);}});}
                                 }
-                            },span{class:"live-channel-name truncate",{s(&channel,"name")}}if dead{span{class:"live-channel-lines live-channel-dead","不可用"}}else if array(&channel["urls"]).len()>1{span{class:"live-channel-lines",if ok>0{"{ok}/"}{array(&channel["urls"]).len().to_string()}" 线"}}}
-                        }}}if list.is_empty(){div{class:"field-hint","没有匹配的频道。"}}}
+                            },span{class:"live-channel-name truncate",{s(channel,"name")}}if dead{span{class:"live-channel-lines live-channel-dead","不可用"}}else if array(&channel["urls"]).len()>1{span{class:"live-channel-lines",if ok>0{"{ok}/"}{array(&channel["urls"]).len().to_string()}" 线"}}}
+                        }}}if list.is_empty(){div{class:"field-hint","没有匹配的频道。"}}
+                            button {
+                                class: "live-channels-more",
+                                title: "加载更多直播频道",
+                                disabled: remaining == 0,
+                                onclick: move |_| visible_count += LIVE_CHANNEL_PAGE_SIZE,
+                                if remaining == 0 {
+                                    "已显示全部频道"
+                                } else {
+                                    "继续显示 {remaining} 个频道"
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod live_library_tests {
+    use super::{LIVE_CHANNEL_PAGE_SIZE, channels, selected_group};
+    use serde_json::json;
+
+    fn fixture() -> serde_json::Value {
+        json!({
+            "groups":[
+                {"name":"热门","channels":[{"name":"甲台"},{"name":"乙台"}]},
+                {"name":"地方","channels":[{"name":"丙台"}]}
+            ]
+        })
+    }
+
+    #[test]
+    fn initial_and_stale_group_selection_use_the_first_group_without_expanding_all_channels() {
+        let data = fixture();
+        let groups = data["groups"].as_array().expect("fixture groups");
+
+        assert_eq!(selected_group(groups, ""), "热门");
+        assert_eq!(selected_group(groups, "已移除"), "热门");
+        assert_eq!(channels(&data, "", "").len(), 2);
+        assert_eq!(channels(&data, "已移除", "").len(), 2);
+    }
+
+    #[test]
+    fn live_keyword_search_remains_global_across_groups() {
+        let data = fixture();
+
+        let found = channels(&data, "热门", "丙");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0]["name"], "丙台");
+    }
+
+    #[test]
+    fn channel_rendering_uses_bounded_prefixes_without_truncating_global_results() {
+        let data = json!({"groups":[
+            {"name":"第一组","channels":(0..205).map(|index| json!({"name":format!("频道-{index:03}")})).collect::<Vec<_>>()},
+            {"name":"第二组","channels":[{"name":"目标频道"}]}
+        ]});
+        let found = channels(&data, "第一组", "频道");
+
+        assert_eq!(found.len(), 206);
+        assert_eq!(
+            found.iter().take(LIVE_CHANNEL_PAGE_SIZE).count(),
+            LIVE_CHANNEL_PAGE_SIZE
+        );
+        assert_eq!(
+            found
+                .iter()
+                .skip(2 * LIVE_CHANNEL_PAGE_SIZE)
+                .last()
+                .and_then(|channel| channel["name"].as_str()),
+            Some("目标频道")
+        );
+    }
+}
+
+#[cfg(test)]
+mod live_channel_render_tests {
+    use super::*;
+    use crate::ui::test_support;
+    use dioxus::core::{DynamicNode, ElementId, TemplateAttribute, TemplateNode, VNode};
+    use dioxus::html::{PlatformEventData, SerializedFormData, SerializedMouseData};
+    use std::{any::Any, rc::Rc};
+    use tokio::time::{Duration, timeout};
+
+    fn harness() -> Element {
+        test_support::provide_ui();
+        rsx! { LivePage {} }
+    }
+
+    fn template_contains_text(template: &TemplateNode, node: &VNode, text: &str) -> bool {
+        match template {
+            TemplateNode::Text { text: value } => value.contains(text),
+            TemplateNode::Dynamic { id } => match node.dynamic_nodes.get(*id) {
+                Some(DynamicNode::Text(value)) => value.value.contains(text),
+                Some(DynamicNode::Fragment(nodes)) => nodes.iter().any(|child| {
+                    child
+                        .template
+                        .roots
+                        .iter()
+                        .any(|root| template_contains_text(root, child, text))
+                }),
+                _ => false,
+            },
+            TemplateNode::Element { children, .. } => children
+                .iter()
+                .any(|child| template_contains_text(child, node, text)),
+        }
+    }
+
+    fn target(dom: &VirtualDom, tag: &str, name: &str, value: &str) -> ElementId {
+        fn template_target(
+            template: &TemplateNode,
+            node: &VNode,
+            dom: &VirtualDom,
+            tag: &str,
+            name: &str,
+            value: &str,
+        ) -> Option<ElementId> {
+            let TemplateNode::Element {
+                tag: actual,
+                attrs,
+                children,
+                ..
+            } = template
+            else {
+                return None;
+            };
+            if *actual == tag
+                && attrs.iter().any(|attr| {
+                    matches!(attr, TemplateAttribute::Static { name: actual, value: expected, .. } if *actual == name && *expected == value)
+                })
+            {
+                return attrs.iter().find_map(|attr| match attr {
+                    TemplateAttribute::Dynamic { id } => node.mounted_dynamic_attribute(*id, dom),
+                    _ => None,
+                });
+            }
+            children
+                .iter()
+                .find_map(|child| template_target(child, node, dom, tag, name, value))
+        }
+
+        fn visit(
+            node: &VNode,
+            dom: &VirtualDom,
+            tag: &str,
+            name: &str,
+            value: &str,
+            found: &mut Vec<ElementId>,
+        ) {
+            for root in node.template.roots {
+                if let Some(id) = template_target(root, node, dom, tag, name, value) {
+                    found.push(id);
+                }
+            }
+            for (index, child) in node.dynamic_nodes.iter().enumerate() {
+                match child {
+                    DynamicNode::Fragment(nodes) => {
+                        for child in nodes {
+                            visit(child, dom, tag, name, value, found);
+                        }
+                    }
+                    DynamicNode::Component(component) => {
+                        if let Some(scope) = component.mounted_scope(index, node, dom) {
+                            visit(scope.root_node(), dom, tag, name, value, found);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut found = Vec::new();
+        visit(
+            dom.base_scope().root_node(),
+            dom,
+            tag,
+            name,
+            value,
+            &mut found,
+        );
+        assert_eq!(found.len(), 1, "expected one {tag}[{name}={value}]");
+        found[0]
+    }
+
+    fn button_with_text(dom: &VirtualDom, text: &str) -> ElementId {
+        fn template_target(
+            template: &TemplateNode,
+            node: &VNode,
+            dom: &VirtualDom,
+            text: &str,
+        ) -> Option<ElementId> {
+            let TemplateNode::Element {
+                tag,
+                attrs,
+                children,
+                ..
+            } = template
+            else {
+                return None;
+            };
+            if *tag == "button"
+                && children
+                    .iter()
+                    .any(|child| template_contains_text(child, node, text))
+            {
+                return attrs.iter().find_map(|attr| match attr {
+                    TemplateAttribute::Dynamic { id } => node.mounted_dynamic_attribute(*id, dom),
+                    _ => None,
+                });
+            }
+            children
+                .iter()
+                .find_map(|child| template_target(child, node, dom, text))
+        }
+
+        fn visit(node: &VNode, dom: &VirtualDom, text: &str, found: &mut Vec<ElementId>) {
+            for root in node.template.roots {
+                if let Some(id) = template_target(root, node, dom, text) {
+                    found.push(id);
+                }
+            }
+            for (index, child) in node.dynamic_nodes.iter().enumerate() {
+                match child {
+                    DynamicNode::Fragment(nodes) => {
+                        for child in nodes {
+                            visit(child, dom, text, found);
+                        }
+                    }
+                    DynamicNode::Component(component) => {
+                        if let Some(scope) = component.mounted_scope(index, node, dom) {
+                            visit(scope.root_node(), dom, text, found);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut found = Vec::new();
+        visit(dom.base_scope().root_node(), dom, text, &mut found);
+        assert_eq!(found.len(), 1, "expected one button containing {text}");
+        found[0]
+    }
+
+    fn click(dom: &VirtualDom, tag: &str, name: &str, value: &str) {
+        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+        let event = Event::new(
+            Rc::new(PlatformEventData::new(Box::<SerializedMouseData>::default())) as Rc<dyn Any>,
+            true,
+        );
+        dom.runtime()
+            .handle_event("click", event, target(dom, tag, name, value));
+    }
+
+    fn input(dom: &VirtualDom, value: &str) {
+        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+        let event = Event::new(
+            Rc::new(PlatformEventData::new(Box::new(SerializedFormData::new(
+                value.to_owned(),
+                vec![],
+            )))) as Rc<dyn Any>,
+            true,
+        );
+        dom.runtime().handle_event(
+            "input",
+            event,
+            target(dom, "input", "placeholder", "搜频道名"),
+        );
+    }
+
+    fn rendered_channel_count(dom: &VirtualDom) -> usize {
+        test_support::rendered(dom).text.matches("频道-").count()
+    }
+
+    async fn settle(dom: &mut VirtualDom, expected: usize) {
+        for _ in 0..300 {
+            dom.render_immediate_to_vec();
+            if rendered_channel_count(dom) == expected {
+                return;
+            }
+            let _ = timeout(Duration::from_millis(10), dom.wait_for_work()).await;
+        }
+        panic!(
+            "expected {expected} rendered channels; got {}",
+            rendered_channel_count(dom)
+        );
+    }
+
+    fn write_playlist(path: &std::path::Path) {
+        let mut content = String::new();
+        for group in 0..3 {
+            content.push_str(&format!("测试分组-{group:02},#genre#\n"));
+            for channel in 0..101 {
+                content.push_str(&format!(
+                    "频道-{group:02}-{channel:03},udp://@239.1.1.1:5000\n"
+                ));
+            }
+        }
+        std::fs::write(path, content).expect("write isolated live fixture");
+    }
+
+    fn store_fixture(store: &Store) {
+        let path = store.root.join("live-fixture.txt");
+        write_playlist(&path);
+        let path = path.to_string_lossy().into_owned();
+        store
+            .write(
+                "sources",
+                &json!([{
+                    "id":"live-fixture",
+                    "name":"本地直播测试",
+                    "url":path,
+                    "enabled":true,
+                    "kind":"file",
+                    "raw":{"name":"本地直播测试","lives":[{"name":"本地频道","type":0,"url":path}]}
+                }]),
+            )
+            .expect("seed isolated sources store");
+    }
+
+    #[tokio::test]
+    async fn global_live_search_keeps_all_matches_reachable_and_resets_batches() {
+        let (_folder, mut dom, _ui) = test_support::build_with_store(harness, store_fixture);
+        settle(&mut dom, 100).await;
+        input(&dom, "频道-");
+        settle(&mut dom, 100).await;
+
+        for expected in [200, 300, 303] {
+            click(&dom, "button", "title", "加载更多直播频道");
+            settle(&mut dom, expected).await;
+        }
+        assert!(
+            test_support::rendered(&dom).text.contains("频道-02-100"),
+            "the final global-search match must remain reachable"
+        );
+        let rendered = test_support::rendered(&dom);
+        assert!(rendered.text.contains("已显示全部频道"));
+        assert!(
+            !rendered.attributes.contains("name: \"hidden\""),
+            "the completion message must remain visible after all channels are shown"
+        );
+
+        input(&dom, "没有这台");
+        settle(&mut dom, 0).await;
+        assert!(
+            test_support::rendered(&dom)
+                .text
+                .contains("没有匹配的频道。")
+        );
+
+        input(&dom, "频道-");
+        settle(&mut dom, 100).await;
+        click(&dom, "button", "title", "加载更多直播频道");
+        settle(&mut dom, 200).await;
+        let group = button_with_text(&dom, "测试分组-01");
+        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+        let event = Event::new(
+            Rc::new(PlatformEventData::new(Box::<SerializedMouseData>::default())) as Rc<dyn Any>,
+            true,
+        );
+        dom.runtime().handle_event("click", event, group);
+        settle(&mut dom, 100).await;
+        let rendered = test_support::rendered(&dom).text;
+        assert!(rendered.contains("频道-01-000"));
+        assert!(!rendered.contains("频道-00-000"));
+
+        input(&dom, "频道-");
+        settle(&mut dom, 100).await;
+        click(&dom, "button", "title", "加载更多直播频道");
+        settle(&mut dom, 200).await;
+        input(&dom, "");
+        settle(&mut dom, 100).await;
+        click(&dom, "button", "title", "加载更多直播频道");
+        settle(&mut dom, 101).await;
+        assert!(
+            test_support::rendered(&dom).text.contains("频道-01-100"),
+            "clearing the query should restore the selected group's complete list"
+        );
     }
 }
 

@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { RequestGeneration } from '@/utils/requestGeneration'
 import type {
   AppInfo,
   AppSettings,
@@ -112,10 +113,29 @@ const emptyBrowse = (): BrowseSession => ({
  * 会让目录一直停在上一套分类上 —— 表现就是「子分类只剩几个」。
  */
 let catalogGeneration = 0
+const categoryRequests = new RequestGeneration()
+/** 同 searchRunId：连点两个分类时，先发起的那一批要闭嘴 */
+const browseRequests = new RequestGeneration()
+/**
+ * 后台预取的下一页。
+ *
+ * 实测首屏 5 个站点并发拉一页要 3~4 秒；等用户滚到底才发请求就是干等 3 秒。
+ * 所以首屏一画完就把下一页悄悄拉好，滚到那里直接用现成的。
+ * key 里带上 bucket/sub/page，换分类或换子分类就对不上，自然作废。
+ */
+let browsePrefetch: { key: string; promise: Promise<CategoryPage> } | null = null
 const detailRequests = new Map<string, Promise<VodDetail>>()
 const detailTimes = new Map<string, number>()
+
+function invalidateBrowse(): void {
+  browseRequests.invalidate()
+  browsePrefetch = null
+}
+
 const staleCatalog = () => {
   catalogGeneration++
+  categoryRequests.invalidate()
+  invalidateBrowse()
   detailRequests.clear()
   detailTimes.clear()
   return {
@@ -128,18 +148,6 @@ const staleCatalog = () => {
     homeLoaded: false
   }
 }
-
-/** 同 searchRunId：连点两个分类时，先发起的那一批要闭嘴 */
-let browseRunId = 0
-
-/**
- * 后台预取的下一页。
- *
- * 实测首屏 5 个站点并发拉一页要 3~4 秒；等用户滚到底才发请求就是干等 3 秒。
- * 所以首屏一画完就把下一页悄悄拉好，滚到那里直接用现成的。
- * key 里带上 bucket/sub/page，换分类或换子分类就对不上，自然作废。
- */
-let browsePrefetch: { key: string; promise: Promise<CategoryPage> } | null = null
 
 function prefetchKey(bucket: string, sub: string, page: number): string {
   return `${bucket}::${sub}::${page}`
@@ -563,24 +571,27 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   async loadCategories() {
+    const requestId = categoryRequests.next()
     set({ categoriesLoading: true })
     try {
       const categories = await window.api.category.list()
+      if (!categoryRequests.isCurrent(requestId)) return
       set({ categories, categoriesLoading: false })
     } catch (err) {
+      if (!categoryRequests.isCurrent(requestId)) return
       set({ categoriesLoading: false })
       get().notify(`读取分类目录失败：${(err as Error).message}`, 'danger')
     }
   },
 
   async browseCategory(bucket, sub = '') {
-    const runId = ++browseRunId
+    const runId = browseRequests.next()
     // 换分类就把手上那份预取作废
     browsePrefetch = null
     set({ browse: { ...emptyBrowse(), bucket, sub, running: true } })
     try {
       const page = await window.api.category.browse(bucket, sub, 1)
-      if (runId !== browseRunId) return
+      if (!browseRequests.isCurrent(runId)) return
       set((s) => ({
         browse: {
           ...s.browse,
@@ -594,7 +605,7 @@ export const useApp = create<AppState>((set, get) => ({
       // 首屏已经上屏了，趁用户看第一页的时候把下一页拉好
       startBrowsePrefetch(bucket, sub, page.page + 1, page.pageCount)
     } catch (err) {
-      if (runId !== browseRunId) return
+      if (!browseRequests.isCurrent(runId)) return
       set((s) => ({ browse: { ...s.browse, running: false, error: (err as Error).message } }))
       get().notify(`加载「${bucket}」失败：${(err as Error).message}`, 'danger')
     }
@@ -604,17 +615,21 @@ export const useApp = create<AppState>((set, get) => ({
     const current = get().browse
     if (!current.bucket || current.running || current.loadingMore) return
     if (current.page >= current.pageCount) return
-    const runId = browseRunId
+    const runId = browseRequests.current()
     const next = current.page + 1
     // 进入新一页前先清掉上一次的失败标记，否则界面上的「重试」会一直是错误态
     set((s) => ({ browse: { ...s.browse, loadingMore: true, error: undefined } }))
     try {
       // 首屏之后我们已经在后台把这一页拉好了，直接取现成的；没取到才自己发请求
-      const page =
-        takeBrowsePrefetch(current.bucket, current.sub, next) ??
-        window.api.category.browse(current.bucket, current.sub, next)
+      const prefetched = takeBrowsePrefetch(current.bucket, current.sub, next)
+      const page = prefetched
+        ? prefetched.catch((error: unknown) => {
+            if (!browseRequests.isCurrent(runId)) throw error
+            return window.api.category.browse(current.bucket, current.sub, next)
+          })
+        : window.api.category.browse(current.bucket, current.sub, next)
       const resolved = await page
-      if (runId !== browseRunId) return
+      if (!browseRequests.isCurrent(runId)) return
       set((s) => {
         // 同一个站点在新的页码上返回整批重复内容时（有些站点翻页是假的），
         // 用 siteKey + vod_id 去重，免得界面上出现两遍同样的卡片。
@@ -647,7 +662,7 @@ export const useApp = create<AppState>((set, get) => ({
         Math.max(current.pageCount, resolved.pageCount)
       )
     } catch (err) {
-      if (runId !== browseRunId) return
+      if (!browseRequests.isCurrent(runId)) return
       const message = (err as Error).message
       // 页码不前进，所以自动加载必须靠 error 停下来：否则哨兵一直在视口里就会
       // 无限重试同一页，把站点打爆、界面也一直转圈。
@@ -657,8 +672,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   clearBrowse() {
-    browseRunId++
-    browsePrefetch = null
+    invalidateBrowse()
     set({ browse: emptyBrowse() })
   },
 

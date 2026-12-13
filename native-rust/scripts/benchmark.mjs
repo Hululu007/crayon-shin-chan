@@ -19,8 +19,27 @@ const summarize = (value) => ({
   searchFirstMs: median(value.search.map((v) => v.first)),
   searchTotalMs: median(value.search.map((v) => v.total)),
   mergeUnknownYearMs: median(value.merge[0].ms),
-  mergeKnownYearMs: median(value.merge[1].ms)
+  mergeKnownYearMs: median(value.merge[1].ms),
+  mergeLongTitlesMs: median(value.longTitleMergeMs)
 });
+const mergeDigest = (items) => {
+  const grouping = items.map((v) => [
+    v.siteKey,
+    v.vod_id,
+    v.vod_name,
+    v.allSiteKeys,
+    v.alternatives.map((alternative) => [
+      alternative.siteKey,
+      alternative.vod_id,
+      alternative.vod_name
+    ])
+  ]);
+  grouping.sort((a, b) => {
+    const left = JSON.stringify(a), right = JSON.stringify(b);
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
+  return digest(grouping);
+};
 const server = createServer((_request, response) => {
   setTimeout(() => {
     response.setHeader('content-type', 'application/json');
@@ -81,6 +100,15 @@ try {
     vod_id: String(index), vod_name: '作品编号' + index, siteKey: String(index % 8),
     type_name: '电影', vod_year: '', vod_pic: '', vod_remarks: ''
   })) }];
+const longTitles = Array.from({ length: 960 }, (_, index) => ({
+  vod_id: 'long-' + index,
+  vod_name: '长标题影视作品测试编号' + String(index).padStart(3, '0').repeat(8),
+  siteKey: 'long-' + index,
+  type_name: '电影',
+  vod_year: '2026',
+  vod_pic: '',
+  vod_remarks: ''
+}));
   baseline = createRequire(import.meta.url)(bundle);
   baseline.store.writeStore('sources', sources);
   baseline.store.writeStore('settings', { concurrency: 8, timeout: 5 });
@@ -138,8 +166,27 @@ try {
     const results = [{ list }], keyword = index === 0 ? '庆余年' : '';
     return { results, keyword, expected: baseline.merge.mergeResults(results, { keyword }) };
   });
+  const longTitleResults = baseline.merge.mergeResults([{ list: longTitles }]);
+  assert(longTitleResults.merged.length > 0);
+  const expectedLongTitleDigest = mergeDigest(longTitleResults.merged);
+  const expectedLongTitleCount = longTitleResults.merged.length;
+  const longTitleMergeMs = [];
+  let baselineLongTitleDigest = expectedLongTitleDigest;
+  for (let round = 0; round < 10; round++) {
+    const started = performance.now();
+    const output = baseline.merge.mergeResults([{ list: longTitles }]);
+    longTitleMergeMs.push(performance.now() - started);
+    assert.equal(output.merged.length, expectedLongTitleCount);
+    const current = mergeDigest(output.merged);
+    assert.equal(current, baselineLongTitleDigest, 'Original long-title merge was unstable');
+    baselineLongTitleDigest = current;
+  }
   const scenario = join(folder, 'scenario.json');
-  await writeFile(scenario, JSON.stringify({ sites: 32, items: 960, sources, merge, contracts }));
+  await writeFile(scenario, JSON.stringify({
+    sites: 32, items: 960, sources, merge, contracts, longTitles,
+    longTitleDigest: expectedLongTitleDigest,
+    longTitleMergedCount: expectedLongTitleCount
+  }));
   const child = spawn(artifacts[0].executable, [scenario, join(folder, 'rust-data')], { windowsHide: true });
   let output = '', error = '';
   child.stdout.on('data', (part) => { output += part; });
@@ -153,9 +200,26 @@ try {
   console.log('[PASS] search identities, merge ordering, alternatives and compatibility fixtures match');
   console.log(JSON.stringify({
     rounds: 10, warmup: 1, sites: 32, concurrency: 8, delayMs: 25, itemsPerSite: 30,
-    mergeItems: 1200, identicalResults: true, compatibilityFixtures: contracts.length,
-    baseline: summarize({ search, merge: merges }), rust: summarize(rust),
-    componentsMs: Object.fromEntries(Object.entries(rust.components).map(([key, values]) => [key, median(values)]))
+    mergeItems: 1200, longTitleItems: longTitles.length,
+    longTitleMergedCount: expectedLongTitleCount, identicalResults: true,
+    compatibilityFixtures: contracts.length,
+    baseline: summarize({ search, merge: merges, longTitleMergeMs }), rust: summarize(rust),
+    componentsMs: Object.fromEntries(Object.entries(rust.components)
+      .filter(([key]) => !['healthSort', 'progressiveMerge'].includes(key))
+      .map(([key, values]) => [key, median(values)])),
+    healthSort: rust.components.healthSort.map((value) => ({
+      sites: value.sites,
+      repeatedSummaryMs: median(value.repeatedSummaryMs),
+      precomputedSummaryMs: median(value.precomputedSummaryMs)
+    })),
+    progressiveMerge: {
+      sites: rust.components.progressiveMerge.sites,
+      itemsPerSite: rust.components.progressiveMerge.itemsPerSite,
+      perSiteMergeMs: median(rust.components.progressiveMerge.perSiteMergeMs),
+      firstThenEveryFourMs: median(rust.components.progressiveMerge.firstThenEveryFourMs),
+      finalGroups: rust.components.progressiveMerge.finalGroups,
+      identicalFinalResult: rust.components.progressiveMerge.identicalFinalResult
+    }
   }, null, 2));
 } finally {
   try {

@@ -32,6 +32,7 @@ const ORDER: &[&str] = &[
     "体育",
     "少儿",
 ];
+const CATEGORY_PROGRESS_INTERVAL: Duration = Duration::from_millis(75);
 static BUCKETS: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
     [
         (
@@ -214,7 +215,6 @@ impl Catalogue {
             return Ok(array(&value));
         }
         let sites = self.available()?;
-        let mut trees = vec![None; sites.len()];
         let mut failed = false;
         let mut tasks = stream::iter(sites.into_iter().enumerate().map(
             |(index, site)| async move {
@@ -223,20 +223,34 @@ impl Catalogue {
             },
         ))
         .buffer_unordered(self.concurrency());
+        let mut merged = CategoryMerger::default();
+        let mut has_content_progress = false;
+        let mut last_progress_at = None;
         while let Some((index, site, classes)) = tasks.next().await {
+            let mut changed = false;
             match classes {
-                Ok(classes) => trees[index] = Some((site, classes)),
+                Ok(classes) => changed = merged.add_tree(index, &site, &classes),
                 Err(error) => {
                     failed = true;
                     eprintln!("[category] {}：{error:#}", s(&site, "name"));
                 }
             }
-            if let Some(callback) = &on_progress {
-                callback(json!(merge_categories(&trees)));
+            if let Some(callback) = &on_progress
+                && changed
+                && (!has_content_progress
+                    || last_progress_at
+                        .is_none_or(|last: Instant| last.elapsed() >= CATEGORY_PROGRESS_INTERVAL))
+            {
+                callback(json!(merged.snapshot()));
+                has_content_progress = true;
+                last_progress_at = Some(Instant::now());
             }
         }
-        let buckets = merge_categories(&trees);
+        let buckets = merged.snapshot();
         self.cache_categories(revision, generation, &buckets, failed);
+        if let Some(callback) = &on_progress {
+            callback(json!(buckets.clone()));
+        }
         Ok(buckets)
     }
 
@@ -254,11 +268,11 @@ impl Catalogue {
         let revision = self.sources.revision();
         let generation = self.cache.generation();
         let sites = self.available()?;
-        let mut trees = vec![None; sites.len()];
         let mut categories = self
             .cache
             .read(&format!("categories:{revision}"))
             .map(|v| array(&v));
+        let mut merged = CategoryMerger::default();
         let mut jobs: VecDeque<_> = if let Some(categories) = &categories {
             browse_jobs(categories, &sites, bucket, sub)
                 .into_iter()
@@ -300,13 +314,15 @@ impl Catalogue {
                 BrowseEvent::Classes(index, result) => {
                     classified += 1;
                     match result {
-                        Ok(classes) => trees[index] = Some((sites[index].clone(), classes)),
+                        Ok(classes) => {
+                            merged.add_tree(index, &sites[index], &classes);
+                        }
                         Err(error) => {
                             failed = true;
                             eprintln!("[category] {}：{error:#}", s(&sites[index], "name"));
                         }
                     }
-                    let snapshot = merge_categories(&trees);
+                    let snapshot = merged.snapshot();
                     // 已知分类的内容优先启动，避免再次等待其余站点的目录。
                     for (index, id) in browse_jobs(&snapshot, &sites, bucket, sub)
                         .into_iter()
@@ -418,6 +434,7 @@ impl Catalogue {
     }
 }
 
+#[cfg(test)]
 type CategoryTree = Option<(Value, Vec<Value>)>;
 
 pub fn merge_browse_pages(previous: &[Value], current: &[Value]) -> Vec<Value> {
@@ -450,56 +467,147 @@ enum BrowseEvent {
     Page(PageKey, (Value, usize)),
 }
 
-fn merge_categories(trees: &[CategoryTree]) -> Vec<Value> {
-    let mut buckets: Vec<Value> = Vec::new();
-    for (site, classes) in trees.iter().flatten() {
-        for leaf in leaves(classes) {
-            let bucket = s(&leaf, "bucket");
-            let sub = s(&leaf, "sub");
-            let bi = if let Some(i) = buckets.iter().position(|v| s(v, "name") == bucket) {
-                i
-            } else {
-                buckets.push(json!({"name":bucket,"subs":[]}));
-                buckets.len() - 1
-            };
-            let subs = buckets[bi]["subs"].as_array_mut().expect("subs");
-            let si = if let Some(i) = subs.iter().position(|v| s(v, "name") == sub) {
-                i
-            } else {
-                subs.push(json!({"name":sub,"order":leaf["order"],"sites":[]}));
-                subs.len() - 1
-            };
-            let sites = subs[si]["sites"].as_array_mut().expect("sites");
-            let ei = if let Some(i) = sites.iter().position(|v| v["siteKey"] == site["key"]) {
-                i
-            } else {
-                sites.push(json!({"siteKey":site["key"],"siteName":site["name"],"typeIds":[]}));
-                sites.len() - 1
-            };
-            let ids = sites[ei]["typeIds"].as_array_mut().expect("ids");
-            if !ids.contains(&leaf["id"]) {
-                ids.push(leaf["id"].clone());
+#[derive(Default)]
+struct CategoryMerger {
+    buckets: Vec<CategoryBucket>,
+    bucket_indexes: HashMap<String, usize>,
+}
+
+struct CategoryBucket {
+    name: String,
+    first_seen: (usize, usize),
+    sub_indexes: HashMap<String, usize>,
+    subs: Vec<CategorySub>,
+}
+
+struct CategorySub {
+    name: String,
+    order: Value,
+    first_seen: (usize, usize),
+    site_indexes: HashMap<String, usize>,
+    sites: Vec<CategorySite>,
+}
+
+struct CategorySite {
+    index: usize,
+    key: Value,
+    name: Value,
+    type_ids: Vec<Value>,
+}
+
+impl CategoryMerger {
+    fn add_tree(&mut self, site_index: usize, site: &Value, classes: &[Value]) -> bool {
+        let mut changed = false;
+        for (leaf_index, leaf) in leaves(classes).into_iter().enumerate() {
+            let first_seen = (site_index, leaf_index);
+            let bucket_name = s(&leaf, "bucket");
+            let bucket_index = *self
+                .bucket_indexes
+                .entry(bucket_name.clone())
+                .or_insert_with(|| {
+                    let index = self.buckets.len();
+                    self.buckets.push(CategoryBucket {
+                        name: bucket_name,
+                        first_seen,
+                        sub_indexes: HashMap::new(),
+                        subs: Vec::new(),
+                    });
+                    index
+                });
+            let bucket = &mut self.buckets[bucket_index];
+            bucket.first_seen = bucket.first_seen.min(first_seen);
+
+            let sub_name = s(&leaf, "sub");
+            let (sub_indexes, subs) = (&mut bucket.sub_indexes, &mut bucket.subs);
+            let sub_index = *sub_indexes.entry(sub_name.clone()).or_insert_with(|| {
+                let index = subs.len();
+                subs.push(CategorySub {
+                    name: sub_name,
+                    order: leaf["order"].clone(),
+                    first_seen,
+                    site_indexes: HashMap::new(),
+                    sites: Vec::new(),
+                });
+                index
+            });
+            let sub = &mut bucket.subs[sub_index];
+            sub.first_seen = sub.first_seen.min(first_seen);
+
+            let site_key = s(site, "key");
+            let (site_indexes, sites) = (&mut sub.site_indexes, &mut sub.sites);
+            let site_entry = *site_indexes.entry(site_key).or_insert_with(|| {
+                let index = sites.len();
+                sites.push(CategorySite {
+                    index: site_index,
+                    key: site["key"].clone(),
+                    name: site["name"].clone(),
+                    type_ids: Vec::new(),
+                });
+                index
+            });
+            let type_ids = &mut sub.sites[site_entry].type_ids;
+            if !type_ids.contains(&leaf["id"]) {
+                type_ids.push(leaf["id"].clone());
+                changed = true;
             }
         }
+        changed
     }
-    for bucket in &mut buckets {
-        let subs = bucket["subs"].as_array_mut().expect("subs");
-        subs.sort_by(|a, b| {
-            number(&a["order"], 0.0)
-                .total_cmp(&number(&b["order"], 0.0))
-                .then_with(|| crate::model::compare_cn(&s(a, "name"), &s(b, "name")))
+
+    fn snapshot(&self) -> Vec<Value> {
+        let mut buckets: Vec<_> = self.buckets.iter().collect();
+        buckets.sort_by(|left, right| {
+            bucket_order(&left.name)
+                .cmp(&bucket_order(&right.name))
+                .then_with(|| left.first_seen.cmp(&right.first_seen))
         });
-        for sub in subs {
-            sub.as_object_mut().expect("sub").remove("order");
+        buckets
+            .into_iter()
+            .map(|bucket| {
+                let mut subs: Vec<_> = bucket.subs.iter().collect();
+                subs.sort_by(|left, right| {
+                    number(&left.order, 0.0)
+                        .total_cmp(&number(&right.order, 0.0))
+                        .then_with(|| crate::model::compare_cn(&left.name, &right.name))
+                        .then_with(|| left.first_seen.cmp(&right.first_seen))
+                });
+                let subs: Vec<_> = subs
+                    .into_iter()
+                    .map(|sub| {
+                        let mut sites: Vec<_> = sub.sites.iter().collect();
+                        sites.sort_by_key(|site| site.index);
+                        json!({
+                            "name":sub.name,
+                            "sites":sites.into_iter().map(|site| json!({
+                                "siteKey":site.key,
+                                "siteName":site.name,
+                                "typeIds":site.type_ids
+                            })).collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                json!({"name":bucket.name,"subs":subs})
+            })
+            .collect()
+    }
+}
+
+fn bucket_order(name: &str) -> usize {
+    ORDER
+        .iter()
+        .position(|known| *known == name)
+        .unwrap_or(ORDER.len())
+}
+
+#[cfg(test)]
+fn merge_categories(trees: &[CategoryTree]) -> Vec<Value> {
+    let mut merger = CategoryMerger::default();
+    for (index, tree) in trees.iter().enumerate() {
+        if let Some((site, classes)) = tree {
+            merger.add_tree(index, site, classes);
         }
     }
-    buckets.sort_by_key(|v| {
-        ORDER
-            .iter()
-            .position(|name| *name == s(v, "name"))
-            .unwrap_or(ORDER.len())
-    });
-    buckets
+    merger.snapshot()
 }
 
 fn browse_jobs(categories: &[Value], sites: &[Value], bucket: &str, sub: &str) -> Vec<PageKey> {
@@ -586,4 +694,242 @@ fn browse_result(
         }
     }
     json!({"page":page,"pageCount":page_count,"bucket":bucket,"sub":sub,"results":results})
+}
+
+#[cfg(test)]
+mod category_merge_test {
+    use super::{Catalogue, CategoryMerger, CategoryTree, LoadProgress, merge_categories};
+    use crate::{sources::Sources, storage::Store};
+    use serde_json::Value;
+    use serde_json::json;
+    use std::{
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Instant,
+    };
+
+    fn benchmark_classes(site_index: usize) -> Vec<Value> {
+        let groups: &[(&str, &[&str])] = &[
+            ("电影", &["动作", "喜剧"]),
+            ("电视剧", &["国产", "香港"]),
+            ("动漫", &["国产", "日本"]),
+            ("综艺", &["大陆", "港台"]),
+            ("纪录片", &["纪录片", "历史"]),
+            ("短剧", &["古装仙侠", "现代都市"]),
+            ("体育", &["足球", "篮球"]),
+            ("少儿", &["亲子", "益智"]),
+        ];
+        let mut classes = Vec::with_capacity(24);
+        for (group_index, (bucket, subs)) in groups.iter().enumerate() {
+            let parent_id = format!("site-{site_index}-parent-{group_index}");
+            classes.push(json!({"id":parent_id,"pid":"0","name":bucket}));
+            for (sub_index, sub) in subs.iter().enumerate() {
+                classes.push(json!({
+                    "id":format!("site-{site_index}-leaf-{group_index}-{sub_index}"),
+                    "pid":parent_id,
+                    "name":sub
+                }));
+            }
+        }
+        classes
+    }
+
+    fn benchmark_catalogue(count: usize) -> (tempfile::TempDir, Arc<Catalogue>) {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(folder.path()).unwrap());
+        let local_sites: Vec<_> = (0..count)
+            .map(|index| {
+                json!({
+                    "key":format!("site-{index:04}"),
+                    "name":format!("基准影视源 {index:04}"),
+                    "api":format!("https://class-cache-{index}.invalid/api.php"),
+                    "type":3,
+                    "enabled":true,
+                    "searchable":true
+                })
+            })
+            .collect();
+        store.write("local-sites", &json!(local_sites)).unwrap();
+        let sources = Arc::new(Sources::new(store).unwrap());
+        let catalogue = Arc::new(Catalogue::new(sources.clone()));
+        let revision = sources.revision();
+        for site in sources.sites().unwrap() {
+            let site_index = super::s(&site, "key")
+                .strip_prefix("site-")
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            catalogue.cache.insert(
+                format!("classes:{revision}:{site}"),
+                json!(benchmark_classes(site_index)),
+                std::time::Duration::from_secs(600),
+                512,
+            );
+        }
+        (folder, catalogue)
+    }
+
+    async fn measure_category_progress(
+        count: usize,
+        with_progress: bool,
+    ) -> (f64, usize, Vec<Value>, Option<f64>) {
+        let (_folder, catalogue) = benchmark_catalogue(count);
+        let callback_count = Arc::new(AtomicUsize::new(0));
+        let final_snapshot = Arc::new(Mutex::new(None));
+        let first_progress_ms = Arc::new(Mutex::new(None));
+        let call_started = Instant::now();
+        let progress: Option<LoadProgress> = with_progress.then(|| {
+            let callback_count = callback_count.clone();
+            let final_snapshot = final_snapshot.clone();
+            let first_progress_ms = first_progress_ms.clone();
+            Arc::new(move |snapshot| {
+                if callback_count.fetch_add(1, Ordering::Relaxed) == 0 {
+                    assert!(!super::array(&snapshot).is_empty());
+                    *first_progress_ms.lock().unwrap() =
+                        Some(call_started.elapsed().as_secs_f64() * 1000.0);
+                }
+                *final_snapshot.lock().unwrap() = Some(snapshot);
+            }) as LoadProgress
+        });
+
+        let started = Instant::now();
+        let result = catalogue.categories_with_progress(progress).await.unwrap();
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let callbacks = callback_count.load(Ordering::Relaxed);
+        if with_progress {
+            assert_eq!(
+                *final_snapshot.lock().unwrap(),
+                Some(json!(result)),
+                "最后一个完整分类快照必须等于方法返回结果"
+            );
+        } else {
+            assert_eq!(callbacks, 0);
+        }
+        (
+            elapsed_ms,
+            callbacks,
+            result,
+            *first_progress_ms.lock().unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn measure_real_category_progress_snapshots() {
+        const REPEATS: usize = 7;
+        for count in [32, 100, 300] {
+            let warm_without_progress = measure_category_progress(count, false).await;
+            let warm_with_progress = measure_category_progress(count, true).await;
+            assert_eq!(warm_without_progress.1, 0);
+            assert!(warm_with_progress.1 >= 2);
+            assert!(warm_with_progress.1 <= count + 1);
+            assert!(warm_with_progress.3.is_some());
+            assert_eq!(warm_without_progress.2, warm_with_progress.2);
+
+            let mut without_progress = Vec::with_capacity(REPEATS);
+            let mut with_progress = Vec::with_capacity(REPEATS);
+            let mut progress_callbacks = Vec::with_capacity(REPEATS);
+            let mut first_progress = Vec::with_capacity(REPEATS);
+            for repeat in 0..REPEATS {
+                let (without, with) = if repeat % 2 == 0 {
+                    (
+                        measure_category_progress(count, false).await,
+                        measure_category_progress(count, true).await,
+                    )
+                } else {
+                    let with = measure_category_progress(count, true).await;
+                    (measure_category_progress(count, false).await, with)
+                };
+                assert_eq!(without.1, 0);
+                assert!(with.1 >= 2);
+                assert!(with.1 <= count + 1);
+                assert_eq!(without.2, with.2);
+                without_progress.push(without.0);
+                with_progress.push(with.0);
+                progress_callbacks.push(with.1 as f64);
+                first_progress.push(with.3.unwrap());
+            }
+            without_progress.sort_by(f64::total_cmp);
+            with_progress.sort_by(f64::total_cmp);
+            progress_callbacks.sort_by(f64::total_cmp);
+            first_progress.sort_by(f64::total_cmp);
+            println!(
+                "[PERF] categories sites={count} classes_per_site=24 repeats={REPEATS} \
+                 no_progress_median_ms={:.3} progress_median_ms={:.3} \
+                 progress_callbacks_median={:.0} first_progress_median_ms={:.3} results_equal=true",
+                without_progress[REPEATS / 2],
+                with_progress[REPEATS / 2],
+                progress_callbacks[REPEATS / 2],
+                first_progress[REPEATS / 2]
+            );
+        }
+    }
+
+    #[test]
+    fn category_merge_keeps_order_and_deduplicates_type_ids() {
+        let trees: Vec<CategoryTree> = vec![
+            Some((
+                json!({"key":"site-a","name":"站点甲"}),
+                vec![
+                    json!({"id":"movie","pid":"0","name":"电影"}),
+                    json!({"id":"action","pid":"movie","name":"动作"}),
+                    json!({"id":"action","pid":"movie","name":"动作"}),
+                    json!({"id":"comedy-a","pid":"movie","name":"喜剧"}),
+                    json!({"id":"series","pid":"0","name":"电视剧"}),
+                    json!({"id":"domestic-a","pid":"series","name":"国产"}),
+                ],
+            )),
+            Some((
+                json!({"key":"site-b","name":"站点乙"}),
+                vec![
+                    json!({"id":"movie","pid":"0","name":"电影"}),
+                    json!({"id":"action-b","pid":"movie","name":"动作"}),
+                    json!({"id":"comedy-b","pid":"movie","name":"喜剧"}),
+                    json!({"id":"animation","pid":"0","name":"动漫"}),
+                    json!({"id":"japan","pid":"animation","name":"日本"}),
+                ],
+            )),
+        ];
+
+        let expected = json!([
+            {
+                "name":"电影",
+                "subs":[
+                    {"name":"动作","sites":[
+                        {"siteKey":"site-a","siteName":"站点甲","typeIds":["action"]},
+                        {"siteKey":"site-b","siteName":"站点乙","typeIds":["action-b"]}
+                    ]},
+                    {"name":"喜剧","sites":[
+                        {"siteKey":"site-a","siteName":"站点甲","typeIds":["comedy-a"]},
+                        {"siteKey":"site-b","siteName":"站点乙","typeIds":["comedy-b"]}
+                    ]}
+                ]
+            },
+            {
+                "name":"电视剧",
+                "subs":[
+                    {"name":"国产","sites":[
+                        {"siteKey":"site-a","siteName":"站点甲","typeIds":["domestic-a"]}
+                    ]}
+                ]
+            },
+            {
+                "name":"动漫",
+                "subs":[
+                    {"name":"日本","sites":[
+                        {"siteKey":"site-b","siteName":"站点乙","typeIds":["japan"]}
+                    ]}
+                ]
+            }
+        ]);
+        assert_eq!(json!(merge_categories(&trees)), expected);
+
+        let mut incremental = CategoryMerger::default();
+        for index in [1, 0] {
+            let (site, classes) = trees[index].as_ref().expect("category tree");
+            incremental.add_tree(index, site, classes);
+        }
+        assert_eq!(json!(incremental.snapshot()), expected);
+    }
 }

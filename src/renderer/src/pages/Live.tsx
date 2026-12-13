@@ -6,6 +6,8 @@ import { EmptyState } from '@/components/EmptyState'
 import { Icon } from '@/components/icons'
 import { useApp } from '@/store/useApp'
 import { createArt } from '@/utils/artplayer'
+import { liveChannelIdentity } from '@/utils/liveChannelIdentity'
+import { RequestGeneration } from '@/utils/requestGeneration'
 
 type HealthMap = Record<string, LiveHealth>
 
@@ -60,6 +62,7 @@ export function Live(): JSX.Element {
   const stageWrapRef = useRef<HTMLDivElement | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const artRef = useRef<ReturnType<typeof createArt> | null>(null)
+  const playRequestsRef = useRef(new RequestGeneration())
 
   const liveSourceCount = sources.reduce((sum, s) => sum + s.liveCount, 0)
 
@@ -100,14 +103,18 @@ export function Live(): JSX.Element {
   )
 
   const probe = useCallback(
-    async (urls: string[], options?: { force?: boolean }): Promise<HealthMap | null> => {
+    async (
+      urls: string[],
+      options?: { force?: boolean },
+      shouldApply: () => boolean = () => true
+    ): Promise<HealthMap | null> => {
       if (!urls.length) return null
       try {
         const next = await window.api.live.probe(urls, options)
-        setHealth(next)
+        if (shouldApply()) setHealth(next)
         return next
       } catch (err) {
-        notify(`线路体检失败：${(err as Error).message}`, 'danger')
+        if (shouldApply()) notify(`线路体检失败：${(err as Error).message}`, 'danger')
         return null
       }
     },
@@ -230,8 +237,10 @@ export function Live(): JSX.Element {
   /** 点频道：先挑一条体检通过的线路，没有就当场探一遍 */
   const play = useCallback(
     async (channel: LiveChannelEntry): Promise<void> => {
+      const requestId = playRequestsRef.current.next()
       setPicked(channel)
       setPickSeq((n) => n + 1)
+      setPicking(false)
 
       const known = channel.urls.findIndex((u) => isHttpUrl(u.url) && health[u.url]?.ok)
       if (known >= 0) {
@@ -244,14 +253,19 @@ export function Live(): JSX.Element {
       if (!urls.length) return
       setPicking(true)
       try {
-        const next = await probe(urls)
+        const next = await probe(
+          urls,
+          undefined,
+          () => playRequestsRef.current.isCurrent(requestId)
+        )
+        if (!playRequestsRef.current.isCurrent(requestId)) return
         const hit = next ? channel.urls.findIndex((u) => next[u.url]?.ok) : -1
         if (hit > 0) setLineIndex(hit)
         else if (next && hit < 0) {
           notify(`${channel.name}：${urls.length} 条线路都没拉起来，可以换一个频道试试`, 'warn')
         }
       } finally {
-        setPicking(false)
+        if (playRequestsRef.current.isCurrent(requestId)) setPicking(false)
       }
     },
     [health, notify, probe]
@@ -281,6 +295,8 @@ export function Live(): JSX.Element {
   }, [url, notify])
 
   const recheck = useCallback(async (): Promise<void> => {
+    playRequestsRef.current.invalidate()
+    setPicking(false)
     await window.api.live.clearHealth()
     warmedRef.current = new Set()
     setHealth({})
@@ -526,11 +542,14 @@ export function Live(): JSX.Element {
                   health
                 )
                 const dead = h.ok === 0 && h.unknown === 0
+                const channelKey = liveChannelIdentity(c.group, c.name)
+                const active =
+                  picked !== null && channelKey === liveChannelIdentity(picked.group, picked.name)
                 return (
                   <button
                     type="button"
-                    key={`${c.group}::${c.name}`}
-                    className={`live-channel${picked?.name === c.name ? ' active' : ''}${dead ? ' is-dead' : ''}`}
+                    key={channelKey}
+                    className={`live-channel${active ? ' active' : ''}${dead ? ' is-dead' : ''}`}
                     title={h.ok ? `${h.ok} 条线路已确认可用` : undefined}
                     onClick={() => void play(c)}
                   >

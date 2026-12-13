@@ -153,6 +153,58 @@ pub fn score(vod: &Value) -> u8 {
         + u8::from(has_text(&vod["vod_remarks"])) * 2
         + u8::from(number(&vod["vod_score"], 0.0) > 0.0)
 }
+
+fn within_distance_with_buffers(
+    a: &[u16],
+    b: &[u16],
+    limit: usize,
+    previous: &mut Vec<usize>,
+    current: &mut Vec<usize>,
+) -> bool {
+    if a.len().abs_diff(b.len()) > limit {
+        return false;
+    }
+    if a.is_empty() || b.is_empty() {
+        return true;
+    }
+
+    let outside = limit.saturating_add(1);
+    previous.resize(b.len() + 1, outside);
+    previous.fill(outside);
+    for (j, distance) in previous.iter_mut().take(b.len().min(limit) + 1).enumerate() {
+        *distance = j;
+    }
+    current.resize(b.len() + 1, outside);
+
+    for i in 1..=a.len() {
+        let start = i.saturating_sub(limit).max(1);
+        let end = i.saturating_add(limit).min(b.len());
+        if start > end {
+            return false;
+        }
+        current[0] = if i <= limit { i } else { outside };
+        if start > 1 {
+            current[start - 1] = outside;
+        }
+        if end < b.len() {
+            current[end + 1] = outside;
+        }
+
+        let mut row_min = current[0];
+        for j in start..=end {
+            current[j] = (previous[j].saturating_add(1))
+                .min(current[j - 1].saturating_add(1))
+                .min(previous[j - 1].saturating_add(usize::from(a[i - 1] != b[j - 1])));
+            row_min = row_min.min(current[j]);
+        }
+        if row_min > limit {
+            return false;
+        }
+        std::mem::swap(previous, current);
+    }
+    previous[b.len()] <= limit
+}
+
 #[derive(Clone)]
 struct Identity {
     name: String,
@@ -183,7 +235,19 @@ impl Identity {
 pub fn key(vod: &Value) -> String {
     Identity::new(vod).key()
 }
+#[cfg(test)]
 fn can_merge(a: &Identity, b: &Identity) -> bool {
+    let mut previous = Vec::new();
+    let mut current = Vec::new();
+    can_merge_with_buffers(a, b, &mut previous, &mut current)
+}
+
+fn can_merge_with_buffers(
+    a: &Identity,
+    b: &Identity,
+    previous: &mut Vec<usize>,
+    current: &mut Vec<usize>,
+) -> bool {
     if a.bucket != "other" && b.bucket != "other" && a.bucket != b.bucket {
         return false;
     }
@@ -204,21 +268,7 @@ fn can_merge(a: &Identity, b: &Identity) -> bool {
         return false;
     }
     let allowed = ((longest as f64) * 0.08 + 1e-9).floor() as usize;
-    if a.units.len().abs_diff(b.units.len()) > allowed {
-        return false;
-    }
-    let mut previous: Vec<usize> = (0..=b.units.len()).collect();
-    let mut current = vec![0; b.units.len() + 1];
-    for (i, left) in a.units.iter().enumerate() {
-        current[0] = i + 1;
-        for (j, right) in b.units.iter().enumerate() {
-            current[j + 1] = (previous[j + 1] + 1)
-                .min(current[j] + 1)
-                .min(previous[j] + usize::from(left != right));
-        }
-        std::mem::swap(&mut previous, &mut current);
-    }
-    previous[b.units.len()] <= allowed
+    within_distance_with_buffers(&a.units, &b.units, allowed, previous, current)
 }
 fn match_rank(name: &str, keyword: &str) -> u8 {
     if keyword.is_empty() {
@@ -238,6 +288,15 @@ fn match_rank(name: &str, keyword: &str) -> u8 {
 
 pub fn merge_results(
     results: &[Value],
+    keyword: &str,
+    filter: bool,
+    previous_order: Option<&HashMap<String, usize>>,
+) -> Value {
+    merge_results_iter(results.iter(), keyword, filter, previous_order)
+}
+
+pub(crate) fn merge_results_iter<'a>(
+    results: impl IntoIterator<Item = &'a Value>,
     keyword: &str,
     filter: bool,
     previous_order: Option<&HashMap<String, usize>>,
@@ -298,10 +357,19 @@ pub fn merge_results(
                 }
             }
         }
-        let target = candidates
-            .into_iter()
-            .filter(|index| can_merge(&groups[*index].0, &identity))
-            .min();
+        let mut distance_previous = Vec::new();
+        let mut distance_current = Vec::new();
+        let mut target = None;
+        for index in candidates {
+            if can_merge_with_buffers(
+                &groups[index].0,
+                &identity,
+                &mut distance_previous,
+                &mut distance_current,
+            ) {
+                target = Some(target.map_or(index, |current: usize| current.min(index)));
+            }
+        }
         if let Some(index) = target {
             groups[index].1.extend(items);
         } else {
@@ -358,4 +426,80 @@ pub fn merge_results(
     let mut output = json!({"hidden":hidden});
     output["merged"] = Value::Array(merged);
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Identity, can_merge, within_distance_with_buffers};
+    use serde_json::json;
+
+    fn full_distance(a: &[u16], b: &[u16]) -> usize {
+        let mut previous: Vec<_> = (0..=b.len()).collect();
+        for (i, left) in a.iter().enumerate() {
+            let mut current = Vec::with_capacity(b.len() + 1);
+            current.push(i + 1);
+            for (j, right) in b.iter().enumerate() {
+                current.push(
+                    (previous[j + 1] + 1)
+                        .min(current[j] + 1)
+                        .min(previous[j] + usize::from(left != right)),
+                );
+            }
+            previous = current;
+        }
+        previous[b.len()]
+    }
+
+    #[test]
+    fn bounded_edit_distance_matches_full_distance_for_short_inputs() {
+        let mut strings = vec![Vec::new()];
+        let mut previous = Vec::new();
+        let mut current = Vec::new();
+        for length in 1..=6 {
+            strings.extend((0..(1usize << length)).map(|bits| {
+                (0..length)
+                    .map(|index| {
+                        if bits & (1usize << index) == 0 {
+                            u16::from(b'a')
+                        } else {
+                            u16::from(b'b')
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            }));
+        }
+
+        for left in &strings {
+            for right in &strings {
+                let distance = full_distance(left, right);
+                for limit in 0..=left.len().max(right.len()) + 1 {
+                    assert_eq!(
+                        within_distance_with_buffers(
+                            left,
+                            right,
+                            limit,
+                            &mut previous,
+                            &mut current
+                        ),
+                        distance <= limit,
+                        "left={left:?}, right={right:?}, limit={limit}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fuzzy_merge_keeps_its_similarity_threshold() {
+        let identity = |name: &str| {
+            Identity::new(&json!({
+                "vod_name":name,
+                "vod_year":"2026",
+                "type_name":"电影"
+            }))
+        };
+        let base = identity("abcdefghijklm");
+        assert!(can_merge(&base, &identity("abcdefghijkln")));
+        assert!(!can_merge(&base, &identity("abcdefghijkno")));
+    }
 }

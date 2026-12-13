@@ -8,6 +8,7 @@ use crate::{
     storage::Store,
 };
 use anyhow::{Context, Result, bail};
+use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -17,6 +18,8 @@ use std::{
     },
 };
 use tokio_util::sync::CancellationToken;
+
+const MULTIREPO_SYNC_CONCURRENCY: usize = 4;
 
 fn normalize_api(input: &str) -> String {
     let input = input.trim();
@@ -32,13 +35,14 @@ fn normalize_api(input: &str) -> String {
 struct SyncSlot {
     gate: tokio::sync::Mutex<()>,
     completion: AtomicU64,
-    result: Mutex<Option<std::result::Result<Value, String>>>,
+    result: Mutex<Option<std::result::Result<(), String>>>,
 }
 
 pub struct Sources {
     pub store: Arc<Store>,
     pub net: Net,
     parsed: RwLock<HashMap<String, Value>>,
+    // When both are needed, acquire the sync registry before Store.
     syncing: Mutex<HashMap<String, Arc<SyncSlot>>>,
     revision: AtomicU64,
 }
@@ -90,6 +94,17 @@ impl Sources {
             .as_array()
             .context("配置源数据不是数组")?
             .clone())
+    }
+    fn source_record(&self, id: &str) -> Result<Value> {
+        self.store.inspect("sources", json!([]), |sources| {
+            sources
+                .as_array()
+                .context("配置源数据不是数组")?
+                .iter()
+                .find(|source| s(source, "id") == id)
+                .cloned()
+                .context("配置源不存在")
+        })
     }
     pub fn parsed(&self, id: &str) -> Result<Option<Value>> {
         Ok(self
@@ -185,15 +200,23 @@ impl Sources {
     }
 
     pub fn remove(&self, id: &str) -> Result<()> {
-        let mut address = String::new();
-        self.store.update("sources", json!([]), |list| {
-            let list = list.as_array_mut().context("配置源数据不是数组")?;
-            if let Some(item) = list.iter().find(|v| s(v, "id") == id) {
-                address = s(item, "url");
-            }
-            list.retain(|v| s(v, "id") != id);
-            Ok(())
-        })?;
+        let address = {
+            let mut slots = self
+                .syncing
+                .lock()
+                .map_err(|_| anyhow::anyhow!("同步锁异常"))?;
+            let mut address = String::new();
+            self.store.update("sources", json!([]), |list| {
+                let list = list.as_array_mut().context("配置源数据不是数组")?;
+                if let Some(item) = list.iter().find(|v| s(v, "id") == id) {
+                    address = s(item, "url");
+                }
+                list.retain(|v| s(v, "id") != id);
+                Ok(())
+            })?;
+            slots.remove(id);
+            address
+        };
         self.tombstone("sourceUrls", &address, true)?;
         self.parsed
             .write()
@@ -209,6 +232,16 @@ impl Sources {
                 .syncing
                 .lock()
                 .map_err(|_| anyhow::anyhow!("同步锁异常"))?;
+            let source_exists = self.store.inspect("sources", json!([]), |sources| {
+                Ok(sources
+                    .as_array()
+                    .context("配置源数据不是数组")?
+                    .iter()
+                    .any(|source| s(source, "id") == id))
+            })?;
+            if !source_exists {
+                bail!("配置源不存在");
+            }
             slots
                 .entry(id.to_owned())
                 .or_insert_with(|| {
@@ -229,23 +262,26 @@ impl Sources {
                 .map_err(|_| anyhow::anyhow!("同步锁异常"))?
                 .clone()
         {
-            return result.map_err(anyhow::Error::msg);
+            return match result {
+                Ok(()) => self.source_record(id),
+                Err(error) => Err(anyhow::Error::msg(error)),
+            };
         }
         let result = self.fetch(id).await.map_err(|error| format!("{error:#}"));
+        let shared_result = match &result {
+            Ok(_) => Ok(()),
+            Err(error) => Err(error.clone()),
+        };
         *slot
             .result
             .lock()
-            .map_err(|_| anyhow::anyhow!("同步锁异常"))? = Some(result.clone());
+            .map_err(|_| anyhow::anyhow!("同步锁异常"))? = Some(shared_result);
         slot.completion.fetch_add(1, Ordering::AcqRel);
         result.map_err(anyhow::Error::msg)
     }
 
     async fn fetch(&self, id: &str) -> Result<Value> {
-        let source = self
-            .list()?
-            .into_iter()
-            .find(|v| s(v, "id") == id)
-            .context("配置源不存在")?;
+        let source = self.source_record(id)?;
         let address = s(&source, "url");
         let name = s(&source, "name");
         let timeout = number(&self.store.settings()?["timeout"], 20.0);
@@ -258,11 +294,22 @@ impl Sources {
             if !refs.is_empty()&&array(&parsed["sites"]).is_empty(){
                 let mut combined=json!({"name":name,"sites":[],"parses":[],"lives":[],"headers":[],"flags":[],"home":{"sections":[]}});
                 let mut repos=Vec::new();let mut flags=HashSet::new();
-                for reference in refs{
-                    let address=s(&reference,"url");let child_name=s(&reference,"name");
-                    match load_payload(&self.net,&address,timeout,&cancel).await{
-                        Ok(raw)=>{
-                            let child=parse_config(&raw,id,&child_name,&address,timeout);
+                let net = &self.net;
+                let child_cancel = &cancel;
+                let mut child_results = stream::iter(refs.into_iter().map(|reference| {
+                    let address = s(&reference, "url");
+                    let child_name = s(&reference, "name");
+                    async move {
+                        let result = load_payload(net, &address, timeout, child_cancel)
+                            .await
+                            .map(|raw| parse_config(&raw, id, &child_name, &address, timeout));
+                        (address, child_name, result)
+                    }
+                }))
+                .buffered(MULTIREPO_SYNC_CONCURRENCY);
+                while let Some((address, child_name, result)) = child_results.next().await {
+                    match result{
+                        Ok(child)=>{
                             for key in ["sites","parses","lives","headers"]{combined[key].as_array_mut().expect("combined array").extend(array(&child[key]));}
                             combined["home"]["sections"].as_array_mut().expect("sections array").extend(array(&child["home"]["sections"]));
                             for value in array(&child["flags"]){if flags.insert(crate::model::text(&value)){combined["flags"].as_array_mut().expect("flags array").push(value);}}
@@ -564,5 +611,109 @@ impl Sources {
         merge(&mut header, &match_headers(address, &rules));
         merge(&mut header, &site["header"]);
         Ok(header)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Sources;
+    use axum::{Router, routing::get};
+    use serde_json::json;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tokio::sync::Notify;
+
+    #[tokio::test]
+    async fn removing_source_during_coalesced_sync_evicts_slot_safely() {
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let router = Router::new().route(
+            "/source",
+            get({
+                let started = started.clone();
+                let release = release.clone();
+                let calls = calls.clone();
+                move || {
+                    let started = started.clone();
+                    let release = release.clone();
+                    let calls = calls.clone();
+                    async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        started.notify_one();
+                        release.notified().await;
+                        axum::Json(json!({
+                            "sites": [{
+                                "key": "site",
+                                "name": "站点",
+                                "api": "https://catalogue.invalid/api.php"
+                            }]
+                        }))
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        let folder = tempfile::tempdir().unwrap();
+        let sources = Arc::new(
+            Sources::new(Arc::new(
+                crate::storage::Store::open(folder.path()).unwrap(),
+            ))
+            .unwrap(),
+        );
+        let source = sources
+            .add(&json!({"url":format!("{address}/source")}))
+            .unwrap();
+        let id = source["id"].as_str().unwrap().to_owned();
+        let first = tokio::spawn({
+            let sources = sources.clone();
+            let id = id.clone();
+            async move { sources.sync(&id).await }
+        });
+        started.notified().await;
+
+        let slot = sources.syncing.lock().unwrap().get(&id).unwrap().clone();
+        let second = tokio::spawn({
+            let sources = sources.clone();
+            let id = id.clone();
+            async move { sources.sync(&id).await }
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while Arc::strong_count(&slot) < 4 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("并发同步调用应复用同一个槽");
+
+        sources.remove(&id).unwrap();
+        assert!(!sources.syncing.lock().unwrap().contains_key(&id));
+        assert!(sources.list().unwrap().is_empty());
+        assert!(sources.parsed(&id).unwrap().is_none());
+
+        release.notify_one();
+        assert!(first.await.unwrap().is_err());
+        assert!(second.await.unwrap().is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(sources.sync(&id).await.is_err());
+        assert!(!sources.syncing.lock().unwrap().contains_key(&id));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(Arc::strong_count(&slot), 1);
+        assert!(
+            slot.result
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|result| result.is_err())
+        );
+
+        server.abort();
+        let _ = server.await;
     }
 }

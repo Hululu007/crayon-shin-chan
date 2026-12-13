@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron'
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { IPC } from '@shared/ipc'
 import { detectSourceBuffer } from '@core/source/detect'
@@ -8,6 +8,7 @@ import { auditSite } from './services/audit'
 import { getVodDetail } from './services/detail'
 import { request } from './services/http'
 import { summarizeEpisode, summarizeEpisodeVisual } from './services/ai'
+import { cancelAiRequest, cancelAllAiRequests, runAiRequest } from './services/aiRequests'
 import { browseCategory, clearCategoryCache, listCategories } from './services/category'
 import { clearHomeCache, listHomeSections } from './services/home'
 import { getHealthSummary, clearHealth as clearSiteHealth } from './services/health'
@@ -51,6 +52,7 @@ import {
   getSpiderCacheInfo,
   getSpiderRuntimeStatus,
   probeSpiderHost,
+  closeSpiderHost,
   stopSpiderHost
 } from './services/spider'
 import {
@@ -70,6 +72,18 @@ import {
   updateSource
 } from './services/sources'
 import { flushStore } from './services/store'
+import {
+  migrateLegacyData,
+  redirectUserDataPaths,
+  runMigrationWithRetry
+} from './services/dataMigration'
+import {
+  createDebouncedCommit,
+  runGracefulShutdown,
+  ensureWindowExists,
+  shutdownMutationGate,
+  registerShutdownOnQuit
+} from './services/shutdown'
 
 // ── 数据目录：跟着程序走，不写 C 盘用户目录 ────────────────────────────────
 // 开发时是项目根下的 data/；打包后是 exe 同级的 data/（免安装便携形态）。
@@ -78,39 +92,70 @@ const DATA_DIR = process.env['CRAYON_DATA_DIR']
   ? resolve(process.env['CRAYON_DATA_DIR'])
   : join(app.isPackaged ? dirname(app.getPath('exe')) : app.getAppPath(), 'data')
 
-/** 把老版本留在默认 userData 里的 store 文件搬过来，避免升级后配置丢失 */
-function migrateLegacyData(legacy: string): void {
-  if (legacy === DATA_DIR) return
-  for (const name of ['settings', 'sources', 'sites']) {
-    const from = join(legacy, `${name}.json`)
-    const to = join(DATA_DIR, `${name}.json`)
-    if (existsSync(to) || !existsSync(from)) continue
-    try {
-      copyFileSync(from, to)
-    } catch {
-      // 搬不动就算了，用默认值重建
-    }
-  }
-}
+let legacyUserDataPath: string | null = null
 
 function redirectUserData(): void {
-  const legacy = app.getPath('userData')
   try {
     mkdirSync(DATA_DIR, { recursive: true })
-    app.setPath('userData', DATA_DIR)
-    // 缓存单独放一层，让 data/ 根目录只剩我们自己的几个 json
-    app.setPath('sessionData', join(DATA_DIR, 'session'))
   } catch (err) {
     // 建不出来（比如装到了只读位置）就退回默认目录，至少保证程序能启动
     console.error('[data] 无法切到便携数据目录，继续用默认目录：', err)
     return
   }
-  migrateLegacyData(legacy)
+
+  // 缓存单独放一层，让 data/ 根目录只剩我们自己的几个 json
+  const result = redirectUserDataPaths(
+    (name) => app.getPath(name),
+    (name, path) => app.setPath(name, path),
+    DATA_DIR,
+    join(DATA_DIR, 'session')
+  )
+  legacyUserDataPath = result.legacyUserDataPath
+  if (result.error) {
+    console.error('[data] 无法完整切到便携数据目录：', result.error)
+  }
+  if (result.rollbackError) {
+    console.error('[data] 回滚数据目录失败：', result.rollbackError)
+  }
 }
 
 redirectUserData()
 
+async function migrateBeforeStartup(): Promise<boolean> {
+  if (!legacyUserDataPath) return true
+  const legacy = legacyUserDataPath
+  return runMigrationWithRetry(
+    () => migrateLegacyData(legacy, DATA_DIR),
+    async (error) => {
+      const detail = error instanceof Error ? error.message : String(error)
+      const { response } = await dialog.showMessageBox({
+        type: 'error',
+        title: '数据迁移失败',
+        message: '无法迁移旧数据，应用尚未启动。旧数据仍保留在原目录。',
+        detail: `${detail}\n\n旧数据：${legacy}\n目标数据：${DATA_DIR}\n修复目录权限或空间后可重试。`,
+        buttons: ['重试迁移', '退出应用'],
+        defaultId: 0,
+        cancelId: 1
+      })
+      return response === 0
+    }
+  )
+}
+
 let mainWindow: BrowserWindow | null = null
+const windowSizeCommit = createDebouncedCommit(
+  400,
+  ({ width, height }: { width: number; height: number }) =>
+    shutdownMutationGate.run(() => saveSettings({ window: { width, height } }))
+)
+
+type IpcHandler = Parameters<typeof ipcMain.handle>[1]
+
+function handleMutation(channel: string, listener: IpcHandler): void {
+  ipcMain.handle(channel, (event, ...args) =>
+    shutdownMutationGate.run(() => listener(event, ...args))
+  )
+}
 
 async function createWindow(): Promise<void> {
   const saved = (await getSettings()).window
@@ -139,15 +184,18 @@ async function createWindow(): Promise<void> {
 
   mainWindow.on('ready-to-show', () => mainWindow?.show())
 
-  // 窗口尺寸记忆：拖动时防抖 400ms 再落盘，避免频繁写文件
-  let resizeTimer: NodeJS.Timeout | null = null
+  // 窗口尺寸记忆：拖动时防抖 400ms 再落盘，避免频繁写文件。
+  // 关窗会取消定时器，但保留最新尺寸供关停流程同步提交。
   mainWindow.on('resize', () => {
-    if (resizeTimer) clearTimeout(resizeTimer)
-    resizeTimer = setTimeout(() => {
-      if (!mainWindow || mainWindow.isMaximized() || mainWindow.isMinimized()) return
-      const [width, height] = mainWindow.getSize()
-      void saveSettings({ window: { width, height } })
-    }, 400)
+    if (!mainWindow || mainWindow.isMaximized() || mainWindow.isMinimized()) return
+    const [width, height] = mainWindow.getSize()
+    windowSizeCommit.schedule({ width, height })
+  })
+  mainWindow.on('closed', () => {
+    void windowSizeCommit.flush().catch((error: unknown) => {
+      console.error('[settings] 保存窗口尺寸失败', error)
+    })
+    mainWindow = null
   })
 
   // 外部链接一律交给系统浏览器，不在应用内开新窗口
@@ -182,7 +230,7 @@ function registerIpc(): void {
   })
 
   ipcMain.handle(IPC.settingsGet, () => getSettings())
-  ipcMain.handle(IPC.settingsSet, async (_e, patch) => {
+  handleMutation(IPC.settingsSet, async (_e, patch) => {
     const settings = await saveSettings(patch)
     if (patch.userAgent !== undefined || patch.timeout !== undefined) {
       clearCategoryCache()
@@ -195,41 +243,41 @@ function registerIpc(): void {
   // 或「分类浏览」还会看到上一个源的分组 / 分类。
   // 放在这里而不是 sources.ts 里，是因为 live.ts / category.ts 都依赖 sources.ts，反向 import 会成环。
   ipcMain.handle(IPC.sourcesList, () => listSources())
-  ipcMain.handle(IPC.sourcesAdd, async (_e, input) => {
+  handleMutation(IPC.sourcesAdd, async (_e, input) => {
     const result = await addSource(input)
     clearLiveCache()
     clearCategoryCache()
     clearHomeCache()
     return result
   })
-  ipcMain.handle(IPC.sourcesUpdate, async (_e, id: string, patch) => {
+  handleMutation(IPC.sourcesUpdate, async (_e, id: string, patch) => {
     const result = await updateSource(id, patch)
     clearLiveCache()
     clearCategoryCache()
     clearHomeCache()
     return result
   })
-  ipcMain.handle(IPC.sourcesRemove, async (_e, id: string) => {
+  handleMutation(IPC.sourcesRemove, async (_e, id: string) => {
     await removeSource(id)
     clearLiveCache()
     clearCategoryCache()
     clearHomeCache()
   })
-  ipcMain.handle(IPC.sourcesSync, async (_e, id: string) => {
+  handleMutation(IPC.sourcesSync, async (_e, id: string) => {
     const result = await syncSource(id)
     clearLiveCache()
     clearCategoryCache()
     clearHomeCache()
     return result
   })
-  ipcMain.handle(IPC.sourcesSyncAll, async () => {
+  handleMutation(IPC.sourcesSyncAll, async () => {
     const result = await syncAll()
     clearLiveCache()
     clearCategoryCache()
     clearHomeCache()
     return result
   })
-  ipcMain.handle(IPC.sourcesSyncRemotePresets, async () => {
+  handleMutation(IPC.sourcesSyncRemotePresets, async () => {
     const results = await syncRemotePresets()
     if (results.some((source) => !source.error)) {
       clearLiveCache()
@@ -248,54 +296,54 @@ function registerIpc(): void {
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
   ipcMain.handle(IPC.sourcesPresets, () => listPresets())
-  ipcMain.handle(IPC.sourcesAddPreset, (_e, id: string) => addPreset(id))
+  handleMutation(IPC.sourcesAddPreset, (_e, id: string) => addPreset(id))
 
   ipcMain.handle(IPC.sitesList, () => getSites())
-  ipcMain.handle(IPC.sitesSetEnabled, async (_e, key: string, enabled: boolean) => {
+  handleMutation(IPC.sitesSetEnabled, async (_e, key: string, enabled: boolean) => {
     await setSiteEnabled(key, enabled)
     clearCategoryCache()
     clearHomeCache()
   })
-  ipcMain.handle(IPC.sitesSetAllEnabled, async (_e, keys: string[], enabled: boolean) => {
+  handleMutation(IPC.sitesSetAllEnabled, async (_e, keys: string[], enabled: boolean) => {
     await setSitesEnabled(keys, enabled)
     clearCategoryCache()
     clearHomeCache()
   })
-  ipcMain.handle(IPC.sitesTest, (_e, key: string) => testSite(key))
-  ipcMain.handle(IPC.sitesAudit, (_e, key: string) => auditSite(key))
-  ipcMain.handle(IPC.sitesIgnore, async (_e, key: string) => {
+  handleMutation(IPC.sitesTest, (_e, key: string) => testSite(key))
+  handleMutation(IPC.sitesAudit, (_e, key: string) => auditSite(key))
+  handleMutation(IPC.sitesIgnore, async (_e, key: string) => {
     await addSiteTombstone(key)
     clearCategoryCache()
     clearHomeCache()
   })
   ipcMain.handle(IPC.spiderStatus, () => getSpiderRuntimeStatus())
-  ipcMain.handle(IPC.spiderProbe, () => probeSpiderHost())
+  handleMutation(IPC.spiderProbe, () => probeSpiderHost())
   ipcMain.handle(IPC.spiderCache, async () => getSpiderCacheInfo(await getSites()))
-  ipcMain.handle(IPC.spiderClearCache, async (_e, siteKey?: string) => {
+  handleMutation(IPC.spiderClearCache, async (_e, siteKey?: string) => {
     const info = await clearSpiderCache(await getSites(), siteKey)
     clearHomeCache()
     clearCategoryCache()
     return info
   })
-  ipcMain.handle(IPC.spiderRestart, async () => {
+  handleMutation(IPC.spiderRestart, async () => {
     await stopSpiderHost()
     return probeSpiderHost()
   })
 
   ipcMain.handle(IPC.localSitesList, () => listLocalSites())
-  ipcMain.handle(IPC.localSitesAdd, async (_e, input) => {
+  handleMutation(IPC.localSitesAdd, async (_e, input) => {
     const result = await addLocalSite(input)
     clearCategoryCache()
     clearHomeCache()
     return result
   })
-  ipcMain.handle(IPC.localSitesUpdate, async (_e, key: string, patch) => {
+  handleMutation(IPC.localSitesUpdate, async (_e, key: string, patch) => {
     const result = await updateLocalSite(key, patch)
     clearCategoryCache()
     clearHomeCache()
     return result
   })
-  ipcMain.handle(IPC.localSitesRemove, async (_e, key: string) => {
+  handleMutation(IPC.localSitesRemove, async (_e, key: string) => {
     await removeLocalSite(key)
     clearCategoryCache()
     clearHomeCache()
@@ -312,11 +360,11 @@ function registerIpc(): void {
   })
 
   ipcMain.handle(IPC.healthList, () => getHealthSummary())
-  ipcMain.handle(IPC.healthClear, () => clearSiteHealth())
+  handleMutation(IPC.healthClear, () => clearSiteHealth())
   ipcMain.handle(IPC.tombstonesList, () => listTombstones())
-  ipcMain.handle(IPC.tombstonesClear, () => clearTombstones())
+  handleMutation(IPC.tombstonesClear, () => clearTombstones())
 
-  ipcMain.handle(
+  handleMutation(
     IPC.searchRun,
     async (_e, wd: string, options?: SearchOptions): Promise<SearchResponse> => {
       return searchAll(wd, options ?? {}, (result, done, total) => {
@@ -331,40 +379,40 @@ function registerIpc(): void {
     cancelSearch()
   })
 
-  ipcMain.handle(IPC.detailGet, (_e, siteKey: string, vodId: string) =>
+  handleMutation(IPC.detailGet, (_e, siteKey: string, vodId: string) =>
     getVodDetail(siteKey, vodId)
   )
 
-  ipcMain.handle(IPC.categoryList, () => listCategories())
-  ipcMain.handle(IPC.categoryBrowse, (_e, bucket: string, sub: string, page: number) =>
+  handleMutation(IPC.categoryList, () => listCategories())
+  handleMutation(IPC.categoryBrowse, (_e, bucket: string, sub: string, page: number) =>
     browseCategory(bucket, sub, page)
   )
 
-  ipcMain.handle(IPC.liveLoad, (_e, force?: boolean) => loadLive(Boolean(force)))
-  ipcMain.handle(IPC.liveResolve, (_e, url: string) => resolveRoomUrl(url))
+  handleMutation(IPC.liveLoad, (_e, force?: boolean) => loadLive(Boolean(force)))
+  handleMutation(IPC.liveResolve, (_e, url: string) => resolveRoomUrl(url))
   ipcMain.handle(IPC.liveHealth, () => getHealth())
-  ipcMain.handle(IPC.liveProbe, (_e, urls: string[], options?: { timeout?: number; force?: boolean }) =>
+  handleMutation(IPC.liveProbe, (_e, urls: string[], options?: { timeout?: number; force?: boolean }) =>
     probeLines(Array.isArray(urls) ? urls : [], options ?? {})
   )
-  ipcMain.handle(IPC.liveClearHealth, () => clearHealth())
+  handleMutation(IPC.liveClearHealth, () => clearHealth())
 
   ipcMain.handle(IPC.libraryGet, () => getLibrary())
-  ipcMain.handle(IPC.libraryToggleFavorite, (_e, input: Omit<FavoriteItem, 'addedAt'>) =>
+  handleMutation(IPC.libraryToggleFavorite, (_e, input: Omit<FavoriteItem, 'addedAt'>) =>
     toggleFavorite(input)
   )
-  ipcMain.handle(IPC.libraryRemoveFavorite, (_e, key: string) => removeFavorite(key))
-  ipcMain.handle(IPC.libraryClearFavorites, () => clearFavorites())
-  ipcMain.handle(IPC.libraryRecord, (_e, input: Omit<HistoryItem, 'updatedAt'>) =>
+  handleMutation(IPC.libraryRemoveFavorite, (_e, key: string) => removeFavorite(key))
+  handleMutation(IPC.libraryClearFavorites, () => clearFavorites())
+  handleMutation(IPC.libraryRecord, (_e, input: Omit<HistoryItem, 'updatedAt'>) =>
     recordHistory(input)
   )
-  ipcMain.handle(IPC.libraryRemoveHistory, (_e, key: string) => removeHistoryGroup(key))
-  ipcMain.handle(IPC.libraryClearHistory, () => clearHistory())
+  handleMutation(IPC.libraryRemoveHistory, (_e, key: string) => removeHistoryGroup(key))
+  handleMutation(IPC.libraryClearHistory, () => clearHistory())
 
   ipcMain.handle(IPC.playerDetect, () => detectPlayers())
   ipcMain.handle(IPC.playerOpen, (_e, url: string, title: string) => openInPlayer(url, title))
 
   ipcMain.handle(IPC.parseList, () => listParses())
-  ipcMain.handle(
+  handleMutation(
     IPC.parseResolve,
     async (_e, url: string, options: ResolveOptions) => {
       const result = await resolvePlayUrl(url, options)
@@ -376,23 +424,32 @@ function registerIpc(): void {
       return result
     }
   )
-  ipcMain.handle(IPC.parseTest, (_e, url: string, target?: string) => testParse(url, target))
-  ipcMain.handle(
+  handleMutation(IPC.parseTest, (_e, url: string, target?: string) => testParse(url, target))
+  handleMutation(
     IPC.parseAdd,
     (_e, input: { name?: string; type?: number; url: string; flags?: string[] }) => addParse(input)
   )
-  ipcMain.handle(IPC.parseRemove, (_e, url: string) => removeParse(url))
-  ipcMain.handle(IPC.parseResetStats, () => resetParseStats())
+  handleMutation(IPC.parseRemove, (_e, url: string) => removeParse(url))
+  handleMutation(IPC.parseResetStats, () => resetParseStats())
 
-  ipcMain.handle(IPC.homeSections, (_e, force?: boolean) => listHomeSections(force === true))
+  handleMutation(IPC.homeSections, (_e, force?: boolean) => listHomeSections(force === true))
 
-  ipcMain.handle(IPC.aiSummary, (_e, input: AiSummaryInput) => summarizeEpisode(input))
-  ipcMain.handle(IPC.aiSummaryVisual, (_e, input: AiSummaryInput, frames: AiFrame[]) =>
-    summarizeEpisodeVisual(input, frames)
+  ipcMain.on(IPC.aiSummaryCancel, (event, requestId: unknown) => {
+    cancelAiRequest(event.sender.id, requestId)
+  })
+  ipcMain.handle(IPC.aiSummary, (event, requestId: string, input: AiSummaryInput) =>
+    runAiRequest(event.sender, requestId, (signal) => summarizeEpisode(input, signal))
+  )
+  ipcMain.handle(
+    IPC.aiSummaryVisual,
+    (event, requestId: string, input: AiSummaryInput, frames: AiFrame[]) =>
+      runAiRequest(event.sender, requestId, (signal) =>
+        summarizeEpisodeVisual(input, frames, signal)
+      )
   )
 }
 
-void app.whenReady().then(async () => {
+async function initializeApp(): Promise<void> {
   app.setAppUserModelId('com.crayonshinchan.desktop')
 
   // 必须在建窗口之前跑完：系统代理指向一个没在监听的端口时（代理软件退出了、
@@ -429,15 +486,55 @@ void app.whenReady().then(async () => {
   await createWindow()
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) void createWindow()
+    void ensureWindowExists(() => BrowserWindow.getAllWindows().length > 0, createWindow)
   })
+}
+
+void app.whenReady().then(async () => {
+  if (!(await migrateBeforeStartup())) {
+    app.quit()
+    return
+  }
+  await shutdownMutationGate.run(initializeApp)
 })
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
-app.on('before-quit', () => {
-  void stopSpiderHost()
-  void flushStore()
+registerShutdownOnQuit(app, async () => {
+  await runGracefulShutdown({
+    cancelActiveRequests: () => {
+      cancelSearch()
+      cancelAllAiRequests()
+    },
+    flushPendingWindowState: () => windowSizeCommit.flush(),
+    stopAcceptingMutations: () => shutdownMutationGate.stopAccepting(),
+    stopSpiderHost,
+    drainMutations: () => shutdownMutationGate.drain(),
+    flushStore,
+    closeSpiderHost
+  })
+}, async (error) => {
+  const detail = error instanceof Error ? error.message : String(error)
+  const { response } = await dialog.showMessageBox({
+    type: 'error',
+    title: '退出未完成',
+    message: '应用未能完成安全关停，部分设置或数据可能尚未保存。',
+    detail: `${detail}\n\n“重试”会再次保存并退出；“返回应用”会恢复窗口并重新开放写入；“仍要退出”会放弃尚未写盘的数据。`,
+    buttons: ['重试', '返回应用', '仍要退出'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true
+  })
+  if (response === 0) {
+    shutdownMutationGate.reopen()
+    return 'retry'
+  }
+  if (response === 1) {
+    shutdownMutationGate.reopen()
+    await ensureWindowExists(() => BrowserWindow.getAllWindows().length > 0, createWindow)
+    return 'resume'
+  }
+  return 'quit-anyway'
 })

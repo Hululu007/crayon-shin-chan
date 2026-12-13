@@ -82,7 +82,8 @@ export const IPC = {
 
   aiSummary: 'ai:summary',
   /** 带上从播放器里抽出来的画面，让模型真的看一遍 */
-  aiSummaryVisual: 'ai:summary-visual'
+  aiSummaryVisual: 'ai:summary-visual',
+  aiSummaryCancel: 'ai:summary-cancel'
 } as const
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC]

@@ -8,12 +8,13 @@ use tokio_util::sync::CancellationToken;
 
 fn sources_for(ui: Ui, detail: &Value) -> Vec<Value> {
     let mut out = vec![detail.clone()];
-    let mut results = ui.results.read().clone();
-    results.extend(ui.browse_results.read().clone());
-    let merged = dedupe::merge_results(
-        &results,
+    let filter_commentary = flag(&ui.settings.read()["filterCommentary"], true);
+    let results = ui.results.read();
+    let browse_results = ui.browse_results.read();
+    let merged = dedupe::merge_results_iter(
+        results.iter().chain(browse_results.iter()),
         "",
-        flag(&ui.settings.read()["filterCommentary"], true),
+        filter_commentary,
         None,
     );
     for vod in array(&merged["merged"]) {
@@ -36,6 +37,376 @@ fn sources_for(ui: Ui, detail: &Value) -> Vec<Value> {
     }
     out
 }
+
+#[cfg(test)]
+mod sources_for_benchmark_tests {
+    use super::*;
+    use crate::ui::test_support;
+    use std::{hint::black_box, time::Instant};
+
+    const WARMUP_CALLS: usize = 12;
+    const CALLS_PER_SAMPLE: usize = 40;
+    const SAMPLES: usize = 35;
+
+    fn harness() -> Element {
+        test_support::provide_ui();
+        rsx! { div {} }
+    }
+
+    fn vod(site_index: usize, item_index: usize) -> Value {
+        let site_key = format!("site-{site_index:02}");
+        let is_target = item_index == 0;
+        let mut item = json!({
+            "siteKey":site_key,
+            "vod_id":if is_target { format!("site-{site_index:02}-target") } else { format!("site-{site_index:02}-{item_index:04}") },
+            "vod_name":if is_target { "固定基准目标".to_owned() } else { format!("独立作品 {site_index:02}-{item_index:04}") },
+            "type_name":"电视剧",
+            "vod_year":"",
+            "vod_pic":"",
+            "vod_remarks":"",
+            "vod_score":0
+        });
+        if is_target {
+            item["vod_pic"] = json!(format!("poster-{site_index}"));
+            item["vod_remarks"] = json!(format!("更新至 {site_index} 集"));
+            item["vod_score"] = json!(site_index + 1);
+        }
+        item
+    }
+
+    fn fixture(site_count: usize, items_per_site: usize) -> (Vec<Value>, Vec<Value>, Value) {
+        let mut results = Vec::new();
+        let mut browse_results = Vec::new();
+        for site_index in 0..site_count {
+            let list: Vec<_> = (0..items_per_site)
+                .map(|item_index| vod(site_index, item_index))
+                .collect();
+            let source = json!({"siteKey":format!("site-{site_index:02}"),"list":list});
+            if site_index % 2 == 0 {
+                results.push(source);
+            } else {
+                browse_results.push(source);
+            }
+        }
+        let detail = json!({
+            "siteKey":"site-00",
+            "vod_id":"site-00-target",
+            "vod_name":"固定基准目标",
+            "type_name":"电视剧"
+        });
+        (results, browse_results, detail)
+    }
+
+    fn percentile(sorted: &[u128], percent: usize) -> u128 {
+        let rank = (sorted.len() * percent).div_ceil(100).saturating_sub(1);
+        sorted[rank.min(sorted.len() - 1)]
+    }
+
+    #[test]
+    fn sources_for_streams_both_result_sets_with_stable_order_and_commentary_filter() {
+        let (_folder, dom, mut ui) = test_support::build(harness);
+        let item = |site: &str, id: &str, name: &str, pic: &str, remarks: &str, score: u8| {
+            json!({
+                "siteKey":site,
+                "vod_id":id,
+                "vod_name":name,
+                "type_name":"电影",
+                "vod_year":"2024",
+                "vod_pic":pic,
+                "vod_remarks":remarks,
+                "vod_score":score
+            })
+        };
+        let detail = item("site-current", "current", "测试电影", "", "", 0);
+        let current = detail.clone();
+        let low = item("site-low", "low", "测试电影", "", "完结", 0);
+        let high = item("site-high", "high", "测试电影", "poster", "", 4);
+        let commentary = item(
+            "site-commentary",
+            "commentary",
+            "测试电影（解说）",
+            "poster",
+            "完结",
+            9,
+        );
+
+        let (filtered_ids, unfiltered_ids) = dom.in_runtime(|| {
+            ui.results.set(vec![json!({
+                "siteKey":"site-current",
+                "list":[current, low]
+            })]);
+            ui.browse_results.set(vec![json!({
+                "siteKey":"site-high",
+                "list":[high, commentary]
+            })]);
+
+            let mut settings = ui.settings.peek().clone();
+            settings["filterCommentary"] = json!(true);
+            ui.settings.set(settings);
+            let filtered = sources_for(ui, &detail)
+                .iter()
+                .map(|source| s(source, "vod_id"))
+                .collect::<Vec<_>>();
+
+            let mut settings = ui.settings.peek().clone();
+            settings["filterCommentary"] = json!(false);
+            ui.settings.set(settings);
+            let unfiltered = sources_for(ui, &detail)
+                .iter()
+                .map(|source| s(source, "vod_id"))
+                .collect::<Vec<_>>();
+
+            (filtered, unfiltered)
+        });
+
+        assert_eq!(filtered_ids, ["current", "high", "low"]);
+        assert_eq!(unfiltered_ids, ["current", "commentary", "high", "low"]);
+    }
+
+    #[test]
+    #[ignore = "manual sources_for performance baseline"]
+    fn repeated_fixed_scale_sources_for_baseline() {
+        let (_folder, dom, mut ui) = test_support::build(harness);
+        for (site_count, items_per_site) in [(5, 30), (20, 30), (5, 500)] {
+            let (results, browse_results, detail) = fixture(site_count, items_per_site);
+            dom.in_runtime(|| {
+                ui.results.set(results);
+                ui.browse_results.set(browse_results);
+            });
+
+            let mut samples = Vec::with_capacity(SAMPLES);
+            dom.in_runtime(|| {
+                for _ in 0..WARMUP_CALLS {
+                    black_box(sources_for(ui, &detail));
+                }
+                for _ in 0..SAMPLES {
+                    let started = Instant::now();
+                    for _ in 0..CALLS_PER_SAMPLE {
+                        black_box(sources_for(ui, &detail));
+                    }
+                    samples.push(started.elapsed().as_nanos() / CALLS_PER_SAMPLE as u128);
+                }
+            });
+            samples.sort_unstable();
+            println!(
+                "sources_for baseline {site_count}x{items_per_site} ({} total): p50={:.3} us/op p95={:.3} us/op, {} samples x {} calls",
+                site_count * items_per_site,
+                samples[SAMPLES / 2] as f64 / 1_000.0,
+                percentile(&samples, 95) as f64 / 1_000.0,
+                SAMPLES,
+                CALLS_PER_SAMPLE
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod episode_button_list_benchmark_tests {
+    use super::*;
+    use crate::ui::test_support;
+    use dioxus::core::{DynamicNode, ElementId, TemplateAttribute, TemplateNode, VNode};
+    use std::{any::Any, hint::black_box, rc::Rc, time::Instant};
+
+    const WARMUP_EVENTS: usize = 12;
+    const SAMPLES: usize = 35;
+
+    fn harness() -> Element {
+        let ui = test_support::provide_ui();
+        let episodes = use_hook(|| {
+            let settings = ui.settings.read();
+            Rc::new(array(&settings["episodeButtonBenchmarkEpisodes"]).to_vec())
+        });
+        let page = ui.page.read().clone();
+        rsx! {
+            EpisodeButtonList {
+                key:"{page:?}",
+                episodes:episodes.clone()
+            }
+        }
+    }
+
+    #[component]
+    fn EpisodeButtonList(episodes: Rc<Vec<Value>>) -> Element {
+        let ui = use_context::<Ui>();
+        let active_index = match ui.page.read().clone() {
+            Page::Player(_, _, _, index) => index,
+            _ => usize::MAX,
+        };
+        rsx! {
+            div {
+                class:"player-episodes",
+                for (index, episode) in episodes.iter().enumerate() {
+                    EpisodeButton {
+                        key:"{index}",
+                        episode:episode.clone(),
+                        page:Page::Player("benchmark".into(), "fixture".into(), 0, index),
+                        active:index == active_index
+                    }
+                }
+            }
+        }
+    }
+
+    fn fixture(episode_count: usize) -> Value {
+        Value::Array(
+            (0..episode_count)
+                .map(|index| json!({"name":format!("基准剧集 {index:04}")}))
+                .collect(),
+        )
+    }
+
+    fn find_click_listener(node: &VNode, dom: &VirtualDom) -> Option<ElementId> {
+        fn in_template(
+            template: &TemplateNode,
+            node: &VNode,
+            dom: &VirtualDom,
+        ) -> Option<ElementId> {
+            let TemplateNode::Element {
+                attrs, children, ..
+            } = template
+            else {
+                return None;
+            };
+            let listener = attrs.iter().find_map(|attribute| match attribute {
+                TemplateAttribute::Dynamic { id }
+                    if node
+                        .dynamic_attrs
+                        .get(*id)
+                        .is_some_and(|attrs| attrs.iter().any(|attr| attr.name == "onclick")) =>
+                {
+                    node.mounted_dynamic_attribute(*id, dom)
+                }
+                _ => None,
+            });
+            listener.or_else(|| {
+                children
+                    .iter()
+                    .find_map(|child| in_template(child, node, dom))
+            })
+        }
+
+        node.template
+            .roots
+            .iter()
+            .find_map(|root| in_template(root, node, dom))
+    }
+
+    fn episode_button_listener(dom: &VirtualDom, target_index: usize) -> ElementId {
+        fn visit(node: &VNode, dom: &VirtualDom, target_index: &mut usize) -> Option<ElementId> {
+            for (index, child) in node.dynamic_nodes.iter().enumerate() {
+                match child {
+                    DynamicNode::Fragment(nodes) => {
+                        for child in nodes {
+                            if let Some(listener) = visit(child, dom, target_index) {
+                                return Some(listener);
+                            }
+                        }
+                    }
+                    DynamicNode::Component(component) => {
+                        let is_episode_button = component.name.ends_with("EpisodeButton");
+                        if is_episode_button && *target_index == 0 {
+                            return component
+                                .mounted_scope(index, node, dom)
+                                .and_then(|scope| find_click_listener(scope.root_node(), dom));
+                        }
+                        if is_episode_button {
+                            *target_index -= 1;
+                        }
+                        if let Some(listener) = component
+                            .mounted_scope(index, node, dom)
+                            .and_then(|scope| visit(scope.root_node(), dom, target_index))
+                        {
+                            return Some(listener);
+                        }
+                    }
+                    DynamicNode::Text(_) | DynamicNode::Placeholder(_) => {}
+                }
+            }
+            None
+        }
+
+        let mut target_index = target_index;
+        visit(dom.base_scope().root_node(), dom, &mut target_index)
+            .expect("目标 EpisodeButton 必须挂载 click listener")
+    }
+
+    fn percentile(sorted: &[u128], percent: usize) -> u128 {
+        let rank = (sorted.len() * percent).div_ceil(100).saturating_sub(1);
+        sorted[rank.min(sorted.len() - 1)]
+    }
+
+    fn event() -> Event<dyn Any> {
+        Event::new(
+            Rc::new(PlatformEventData::new(Box::<SerializedMouseData>::default())) as Rc<dyn Any>,
+            true,
+        )
+    }
+
+    fn current_episode(ui: Ui) -> usize {
+        match *ui.page.peek() {
+            Page::Player(_, _, _, index) => index,
+            _ => 0,
+        }
+    }
+
+    #[test]
+    #[ignore = "manual EpisodeButton VDOM performance baseline"]
+    fn repeated_fixed_scale_episode_button_list_updates() {
+        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+
+        for episode_count in [65, 500, 2048] {
+            let episodes = fixture(episode_count);
+            let (_folder, mut dom, ui) = test_support::build_with_store(harness, |store| {
+                store
+                    .save_settings(&json!({"episodeButtonBenchmarkEpisodes":episodes}))
+                    .unwrap();
+            });
+
+            let mut event_times = Vec::with_capacity(SAMPLES);
+            let mut mutation_counts = Vec::with_capacity(SAMPLES);
+            for sample in 0..(WARMUP_EVENTS + SAMPLES) {
+                let target_index = (current_episode(ui) + 1) % episode_count;
+                let listener = episode_button_listener(&dom, target_index);
+                let started = Instant::now();
+                dom.runtime().handle_event("click", event(), listener);
+                let mutations = dom.render_immediate_to_vec();
+                let elapsed = started.elapsed().as_nanos();
+                let mutation_count = mutations.edits.len();
+
+                assert_eq!(
+                    current_episode(ui),
+                    target_index,
+                    "click must navigate to the selected episode"
+                );
+                if sample >= WARMUP_EVENTS {
+                    event_times.push(black_box(elapsed));
+                    mutation_counts.push(black_box(mutation_count as u128));
+                }
+            }
+
+            let rendered = test_support::rendered(&dom);
+            let episode_button_nodes = rendered
+                .components
+                .iter()
+                .filter(|name| name.ends_with("EpisodeButton"))
+                .count();
+            assert_eq!(episode_button_nodes, episode_count);
+
+            event_times.sort_unstable();
+            mutation_counts.sort_unstable();
+            println!(
+                "EpisodeButton VDOM baseline {episode_count} episodes: event+VDOM p50={:.3} us p95={:.3} us; mutation edits p50={} p95={}; EpisodeButton component nodes={} total component nodes={}",
+                percentile(&event_times, 50) as f64 / 1_000.0,
+                percentile(&event_times, 95) as f64 / 1_000.0,
+                percentile(&mutation_counts, 50),
+                percentile(&mutation_counts, 95),
+                episode_button_nodes,
+                rendered.components.len()
+            );
+        }
+    }
+}
+
 fn default_line(detail: &Value) -> usize {
     array(&detail["lines"])
         .iter()

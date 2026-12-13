@@ -1034,7 +1034,7 @@ const hasKey = JSON.parse(
 if (!hasKey) {
   // 没 Key 时主进程在发请求之前就抛了，这条同时证明它不会偷偷联网
   const noKey = await evalJs(
-    "window.api.ai.summarize({ vodName: '自检影片甲', epName: '第01集', epIndex: 0, epTotal: 2 })" +
+    "window.api.ai.summarize({ vodName: '自检影片甲', epName: '第01集', epIndex: 0, epTotal: 2 }, 'selftest-no-key')" +
       ".then(() => 'ok', (e) => e.message)"
   )
   check('没配 API Key 时给出明确提示', /还没有配置 DeepSeek API Key/.test(noKey), true)

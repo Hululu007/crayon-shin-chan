@@ -85,10 +85,32 @@ function parseJsonText(text: string): unknown {
 
 /** 饭太硬这类源：JPEG/PNG 图片尾部追加 Base64 配置 */
 function extractImageTail(buffer: Buffer): string | null {
-  let end = buffer.lastIndexOf(Buffer.from([0xff, 0xd9]))
-  if (end < 0) end = buffer.lastIndexOf(Buffer.from('IEND'))
-  if (end < 0) return null
-  const tail = buffer.slice(end + 2)
+  let tailStart = -1
+  const isPng =
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47
+  if (isPng) {
+    let offset = 8
+    while (offset + 12 <= buffer.length) {
+      const length = buffer.readUInt32BE(offset)
+      const type = buffer.toString('ascii', offset + 4, offset + 8)
+      const next = offset + 12 + length
+      if (next > buffer.length) return null
+      if (type === 'IEND') {
+        tailStart = next
+        break
+      }
+      offset = next
+    }
+  } else {
+    const end = buffer.lastIndexOf(Buffer.from([0xff, 0xd9]))
+    if (end >= 0) tailStart = end + 2
+  }
+  if (tailStart < 0) return null
+  const tail = buffer.slice(tailStart)
   const base64 = tail.toString('ascii').replace(/[^A-Za-z0-9+/=]/g, '')
   if (base64.length < 64) return null
   const decoded = Buffer.from(base64, 'base64').toString('utf8')

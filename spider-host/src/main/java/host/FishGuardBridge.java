@@ -60,52 +60,65 @@ public final class FishGuardBridge extends AbstractJni {
     }
 
     private String run(File jar, String method, String input) throws Exception {
-        root = new File(System.getProperty("java.io.tmpdir"), "fishguard-rootfs");
-        root.mkdirs();
-        String soName = null;
         File so = null;
-        try (ZipFile zip = new ZipFile(jar)) {
-            for (String candidate : new String[]{"assets/FishGuard-v8.so", "assets/FishGuard-v7.so"}) {
-                ZipEntry entry = zip.getEntry(candidate);
-                if (entry == null) continue;
-                soName = candidate;
-                so = File.createTempFile("fishguard-", ".so");
-                try (InputStream in = zip.getInputStream(entry); OutputStream out = Files.newOutputStream(so.toPath())) {
-                    in.transferTo(out);
+        AndroidEmulator emulator = null;
+        try {
+            root = new File(System.getProperty("java.io.tmpdir"), "fishguard-rootfs");
+            root.mkdirs();
+            try (ZipFile zip = new ZipFile(jar)) {
+                for (String candidate : new String[]{"assets/FishGuard-v8.so", "assets/FishGuard-v7.so"}) {
+                    ZipEntry entry = zip.getEntry(candidate);
+                    if (entry == null) continue;
+                    so = File.createTempFile("fishguard-", ".so");
+                    try (InputStream in = zip.getInputStream(entry); OutputStream out = Files.newOutputStream(so.toPath())) {
+                        in.transferTo(out);
+                    }
+                    break;
                 }
-                break;
+            }
+            if (so == null) throw new IllegalStateException("jar 中没有 FishGuard-v7/v8 so");
+
+            boolean is64 = is64Bit(so);
+            emulator = (is64
+                    ? AndroidEmulatorBuilder.for64Bit()
+                    : AndroidEmulatorBuilder.for32Bit())
+                    .setProcessName("fishguard")
+                    .setRootDir(root)
+                    .addBackendFactory(new Unicorn2Factory(true))
+                    .build();
+            Memory memory = emulator.getMemory();
+            memory.setLibraryResolver(new AndroidResolver(23));
+            VM vm = emulator.createDalvikVM(jar);
+            vm.setVerbose(false);
+            vm.setJni(this);
+            DalvikModule module = vm.loadLibrary(so, false);
+            module.callJNI_OnLoad(emulator);
+            DvmClass fishNative = vm.resolveClass("com/github/catvod/utils/FishNative");
+            fishNative.callStaticJniMethod(emulator, "register()V");
+            DvmObject<?> result = fishNative.callStaticJniMethodObject(
+                    emulator,
+                    method + "(Ljava/lang/String;)[B",
+                    input
+            );
+            if (result == null || !(result.getValue() instanceof byte[])) {
+                throw new IllegalStateException("native 方法返回空");
+            }
+            byte[] bytes = (byte[]) result.getValue();
+            return new String(bytes, StandardCharsets.UTF_8);
+        } finally {
+            try {
+                if (emulator != null) emulator.close();
+            } finally {
+                if (so != null && so.exists()) {
+                    try {
+                        Files.deleteIfExists(so.toPath());
+                    } catch (Exception cleanupError) {
+                        so.deleteOnExit();
+                        throw cleanupError;
+                    }
+                }
             }
         }
-        if (so == null) throw new IllegalStateException("jar 中没有 FishGuard-v7/v8 so");
-
-        boolean is64 = is64Bit(so);
-        AndroidEmulator emulator = (is64
-                ? AndroidEmulatorBuilder.for64Bit()
-                : AndroidEmulatorBuilder.for32Bit())
-                .setProcessName("fishguard")
-                .setRootDir(root)
-                .addBackendFactory(new Unicorn2Factory(true))
-                .build();
-        Memory memory = emulator.getMemory();
-        memory.setLibraryResolver(new AndroidResolver(23));
-        VM vm = emulator.createDalvikVM(jar);
-        vm.setVerbose(false);
-        vm.setJni(this);
-        DalvikModule module = vm.loadLibrary(so, false);
-        module.callJNI_OnLoad(emulator);
-        DvmClass fishNative = vm.resolveClass("com/github/catvod/utils/FishNative");
-        fishNative.callStaticJniMethod(emulator, "register()V");
-        DvmObject<?> result = fishNative.callStaticJniMethodObject(
-                emulator,
-                method + "(Ljava/lang/String;)[B",
-                input
-        );
-        if (result == null || !(result.getValue() instanceof byte[])) {
-            throw new IllegalStateException("native 方法返回空");
-        }
-        byte[] bytes = (byte[]) result.getValue();
-        emulator.close();
-        return new String(bytes, StandardCharsets.UTF_8);
     }
 
     private static boolean is64Bit(File so) throws Exception {

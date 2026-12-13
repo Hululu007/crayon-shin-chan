@@ -187,11 +187,15 @@ const api = {
   },
 
   ai: {
-    summarize: (input: AiSummaryInput): Promise<AiSummaryResult> =>
-      ipcRenderer.invoke(IPC.aiSummary, input),
+    summarize: (input: AiSummaryInput, requestId: string): Promise<AiSummaryResult> =>
+      ipcRenderer.invoke(IPC.aiSummary, requestId, input),
     /** frames 是渲染进程从 <video> 抽的帧，走 IPC 传给主进程拼成多模态请求 */
-    summarizeVisual: (input: AiSummaryInput, frames: AiFrame[]): Promise<AiSummaryResult> =>
-      ipcRenderer.invoke(IPC.aiSummaryVisual, input, frames)
+    summarizeVisual: (
+      input: AiSummaryInput,
+      frames: AiFrame[],
+      requestId: string
+    ): Promise<AiSummaryResult> => ipcRenderer.invoke(IPC.aiSummaryVisual, requestId, input, frames),
+    cancel: (requestId: string): void => ipcRenderer.send(IPC.aiSummaryCancel, requestId)
   }
 }
 

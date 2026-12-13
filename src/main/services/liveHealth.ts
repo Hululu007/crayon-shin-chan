@@ -26,6 +26,8 @@ const DEFAULT_TIMEOUT = 6
 const MAX_CONCURRENCY = 8
 /** 一次 IPC 最多探这么多条，防止界面手滑传进来 800 条把网络打满 */
 const MAX_URLS = 60
+/** 清缓存后，已开始的探测不能再把清除前读到的快照写回来 */
+let healthGeneration = 0
 
 export type HealthMap = Record<string, LiveHealth>
 
@@ -119,7 +121,14 @@ export async function getHealth(): Promise<HealthMap> {
   return readStore<HealthMap>(STORE, {})
 }
 
+async function getCurrentHealth(): Promise<HealthMap> {
+  const generation = healthGeneration
+  const health = await getHealth()
+  return generation === healthGeneration ? health : getCurrentHealth()
+}
+
 export async function clearHealth(): Promise<HealthMap> {
+  healthGeneration++
   writeStore<HealthMap>(STORE, {})
   return {}
 }
@@ -132,6 +141,7 @@ export async function probeLines(
   urls: string[],
   options: { timeout?: number; force?: boolean } = {}
 ): Promise<HealthMap> {
+  const generation = healthGeneration
   const settings = await getSettings()
   const store = await getHealth()
   const now = Date.now()
@@ -149,12 +159,19 @@ export async function probeLines(
     const rules = (await listSources())
       .filter((s) => s.enabled)
       .flatMap((s) => getParsed(s.id)?.headers ?? [])
+    if (generation !== healthGeneration) return getCurrentHealth()
+
     const outcomes = await pool(todo, MAX_CONCURRENCY, (url) =>
       probeOne(url, timeout, { 'User-Agent': settings.userAgent, ...matchHeaderRules(url, rules) })
     )
+    if (generation !== healthGeneration) return getCurrentHealth()
+
+    const latest = await getHealth()
+    if (generation !== healthGeneration) return getCurrentHealth()
+
     for (let i = 0; i < todo.length; i++) {
       const o = outcomes[i]
-      store[todo[i]] = {
+      latest[todo[i]] = {
         ok: o.ok,
         ms: o.ms,
         at: Date.now(),
@@ -163,8 +180,10 @@ export async function probeLines(
         ...(o.error ? { error: o.error } : {})
       }
     }
-    writeStore(STORE, store)
+    writeStore(STORE, latest)
+    return latest
   }
 
+  if (generation !== healthGeneration) return getCurrentHealth()
   return store
 }

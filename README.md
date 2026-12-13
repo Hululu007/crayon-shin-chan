@@ -1,10 +1,10 @@
 # 蜡笔小新
 
-<img src="build/icon.png" alt="蜡笔小新应用图标" width="128" height="128" />
+<img src="native-rust/assets/icons/icon.png" alt="蜡笔小新应用图标" width="128" height="128" />
 
 Windows 影视聚合客户端，支持 TVBox 配置订阅。当前实现采用 **Rust 原生核心 → Rust / Dioxus 业务界面 → 播放器 bridge / WebGL 执行层**：网络、订阅、存储、源协议、弹幕调度和超分策略由 Rust 负责，JavaScript 仅用于内置播放器及其渲染执行。运行时不启动 Java、Node、Python、外部播放器或通用远程解析器。
 
-**当前版本为 v0.1.15，全量 Rust 重构仍在进行。** 适配器注册、契约测试通过或解析出媒体地址，都不等于全部源、全部协议分支和真实播放通过。当前代码、可重复验证方式与剩余边界见下文及 [Rust 实现文档](native-rust/README.md)。
+**当前版本为 v0.1.16，全量 Rust 重构仍在进行。** 适配器注册、契约测试通过或解析出媒体地址，都不等于全部源、全部协议分支和真实播放通过。当前代码、可重复验证方式与剩余边界见下文及 [Rust 实现文档](native-rust/README.md)。
 
 项目源自 [hgtuj5688/tvbox-desktop](https://github.com/hgtuj5688/tvbox-desktop)（MIT）。名称仅作项目代号，与《蜡笔小新》版权方无关。软件不提供、不托管影视内容，请使用合法、可信且获授权的来源。
 
@@ -13,9 +13,9 @@ Windows 影视聚合客户端，支持 TVBox 配置订阅。当前实现采用 *
 | 平台 | Windows x64，需要 Microsoft Edge WebView2 Runtime |
 | 核心与界面 | Rust / Tokio / reqwest；Dioxus 0.7.10 业务页面 |
 | 播放执行 | 内置 ArtPlayer、hls.js、mpegts.js、Shaka；具体编码能力取决于 WebView2 |
-| 点播与直播 | 首页、分类、聚合搜索、详情、选线选集、直播、收藏历史与续播 |
+| 点播与直播 | 首页、分类、聚合搜索、详情、选线选集、直播全局搜索与分页、收藏历史与续播 |
 | 弹幕与超分 | Rust 弹幕时间轴；自动、关闭、轻量、FSR 均衡、FSR 高画质五档超分 |
-| Spider | 进程内 Rust 适配；未迁移分支明确报错并保留原配置行 |
+| 影视源 | 健康度与缓存状态展示；未迁移的 Spider 分支明确报错并保留原配置行 |
 | 数据 | 默认 exe 同级 `data/`，兼容原版 JSON；可指定独立目录 |
 | 交付 | Cargo 开发入口与 Rust 便携目录 / ZIP 工具；原生安装器、卸载、签名及自动更新尚未完成 |
 
@@ -37,7 +37,7 @@ Windows 影视聚合客户端，支持 TVBox 配置订阅。当前实现采用 *
 
 ## 获取、运行与迁移
 
-v0.1.15 提供原生 Rust 的 Windows x64 便携 ZIP，下载见 [Releases](https://github.com/byqianye/crayon-shin-chan/releases)。v0.1.13 是包含旧 Spider 运行时的历史包。CI 发布工作流生成并校验便携 ZIP，只上传 GitHub Actions artifacts；正式 GitHub Release 另行上传校验过的资产。
+v0.1.16 提供原生 Rust 的 Windows x64 便携 ZIP，下载见 [Releases](https://github.com/byqianye/crayon-shin-chan/releases)。包内带 SHA256 清单、许可和版本信息；需要系统已安装 WebView2 Runtime。它不是安装器，尚无 Rust 原生安装、卸载、代码签名或自动更新流程。v0.1.13 是包含旧 Spider 运行时的历史包。
 
 当前代码可在 Windows 原生构建环境中通过 [开发命令](#开发与验证) 运行。已有与目标提交对应、校验通过的 Rust portable 目录时，可手工部署：
 
@@ -57,12 +57,14 @@ v0.1.15 提供原生 Rust 的 Windows x64 便携 ZIP，下载见 [Releases](http
 
 ## 首次配置与使用
 
+v0.1.16 改进了分类结果的渐进展示、直播频道全局搜索和分页、影视源健康度与缓存信息展示，并降低了长标题模糊去重的临时内存开销。旧 Electron / JVM 对照代码中的 Store、AI 请求与 Spider 宿主生命周期修复属于源码维护，不是 Rust portable 的运行时依赖。
+
 1. 空数据目录首次启动会添加内置公开采集订阅和肥猫订阅并尝试同步；已有订阅、已删除记录及同步缓存有各自的保留规则。可在配置源管理页导入自己的 TVBox URL、本地 JSON 或多仓配置。内置订阅是快照，不承诺上游可用。
-2. 在「影视源」页检查启停状态、筛选和测试站点，再进行搜索、详情与播放。适配器识别、连通性或浅探测通过不等于影片可播；保留失败行便于定位具体阶段。
-3. 从首页、分类或搜索进入详情，选择线路和分集。搜索支持有界并发、取消、同名合并与解说过滤；首页与分类逐步显示已完成的内容。收藏、观看历史及继续观看保存在本地。
-4. 继续观看按站点、影片、线路和集数恢复进度；暂停、结束、离开页面和关窗触发会话保存。直播支持 M3U / TXT、分组与多线路，不写入点播历史。
+2. 在「影视源」页检查启停状态、筛选、健康度、缓存信息并测试站点，再进行搜索、详情与播放。适配器识别、连通性或浅探测通过不等于影片可播；失败行会保留，便于定位具体阶段。
+3. 从首页、分类或搜索进入详情，选择线路和分集。搜索支持有界并发、取消、同名合并与解说过滤；分类目录随站点完成逐步展示。收藏、观看历史及继续观看保存在本地。
+4. 继续观看按站点、影片、线路和集数恢复进度；暂停、结束、离开页面和关窗触发会话保存。直播支持 M3U / TXT、分组、多线路、频道全局搜索和分页加载，不写入点播历史。
 5. 需要账号的源可在设置的账号授权页保存本人凭据；「已设置」仅表示本地有记录。临时推送授权默认仅本机，可显式绑定可信局域网 IPv4；授权链接可写入账号，勿转发。网盘文件目录提供显式下载、取消和重试，不会因浏览目录自动下载。
-6. AI 资料与画面总结需配置服务并由用户点击。画面总结发送抽取帧，不发送音轨或播放 URL；模型需支持图像输入。抽帧结束恢复原播放位置与暂停状态，不能据本机桩测试推定所有 AI 服务兼容。
+6. AI 资料与画面总结需配置服务并由用户点击。画面总结发送抽取帧，不发送音轨或播放 URL；模型需支持图像输入。抽帧结束恢复原播放位置与暂停状态；页面销毁或应用关停时取消未完成请求。不能据本机桩测试推定所有 AI 服务兼容。
 
 「设置 → 内置推荐订阅」可另加「看看鸭与 Animoe」，或导入 [website-sources.json](samples/website-sources.json)；首次启动不会自动添加这两站。Animoe 等网站可能受验证页、签名过期和上游改版影响。
 
@@ -118,7 +120,7 @@ cargo xtask run --data-dir target/dev-data
 
 `TVBox.cmd` / `TVBox-dev.cmd` 直接进入 Cargo；`TVBox-built.cmd` 仅启动已有 debug Rust 程序。开发与验收使用独立数据目录；最后一次无桌面构建可能覆盖同名 exe，UI 验收前重新构建 desktop。更多工具、WebView2 夹具、便携打包和版本校验命令见 [构建与验证](native-rust/README.md#构建与验证)。
 
-本次缺陷修复后的本机门禁（2026-12-06）：desktop workspace 全 targets 75 套、1,271 项通过，core 74 套、1,169 项通过，均为 0 失败、5 项既有公网诊断显式忽略。6 项搜索 UI、6 项网盘目录 / 下载 UI 和 50 项 xtask 回归均通过，已包含在全量结果内。健康 HTTP 代理长流持续约 125 秒，跨过旧的 120 秒请求总时限。
+v0.1.14 缺陷修复后的历史本机门禁（2026-12-06）：desktop workspace 全 targets 75 套、1,271 项通过，core 74 套、1,169 项通过，均为 0 失败、5 项既有公网诊断显式忽略。6 项搜索 UI、6 项网盘目录 / 下载 UI 和 50 项 xtask 回归均通过，已包含在全量结果内。健康 HTTP 代理长流持续约 125 秒，跨过旧的 120 秒请求总时限。当前 v0.1.16 验证记录见 [Rust 实现文档](native-rust/README.md#v0116-本机验证记录2026-12-13)。
 
 最终源码的两配置格式 / 严格 Clippy、26 项内嵌资产和发布版本校验通过；真实 WebView2 的跨段 FLV、回跳、暂停、历史续播、超分回执与 DASH revision 回归通过。
 
@@ -145,7 +147,7 @@ cargo xtask run --data-dir target/dev-data
 | `native-rust/tests/`、`native-rust/examples/` | 合同回归、源盘点、公网矩阵与 WebView2 夹具 |
 | `src/`、`spider-host/`、旧脚本 | 历史 Electron / JVM 实现与行为对照，不是当前入口的运行时依赖 |
 
-主 CI 使用 Cargo 校验固定资产、fmt、两配置严格 Clippy、workspace 全 targets 测试与 release 桌面构建。定时 Spider 工作流保留原用例和失败阶段，报告作为 Actions artifact；本地报告与构建输出不提交。发布工作流只生成并复验 portable ZIP、SHA256 和说明，尚无新的 Rust 原生安装 / 自动更新链。提交和推送代码不会自动把历史 Release 替换成新架构安装包。
+主 CI 使用 Cargo 校验固定资产、fmt、两配置严格 Clippy、workspace 全 targets 测试与 release 桌面构建。推送 `v*` 标签会触发便携包构建，输出 ZIP、SHA256 和说明作为 GitHub Actions artifact；发布工作流本身不创建 GitHub Release，正式 Release 资产需从已校验产物单独发布。Rust 原生安装、卸载、签名和自动更新尚未完成。
 
 旧版变化与历史安装记录见 [CHANGELOG](CHANGELOG.md)；当前实现和验收边界以 [Rust 文档](native-rust/README.md) 为准。[重构研究](native-rust/REFACTOR_RESEARCH.md) 保留重构开始时的调查与决策背景，其中“当前状态”是当时快照。
 

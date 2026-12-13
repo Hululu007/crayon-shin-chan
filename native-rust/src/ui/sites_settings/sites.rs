@@ -1,5 +1,49 @@
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+
+fn health_summaries(health: &Value, sites: &[Value]) -> HashMap<String, Value> {
+    sites
+        .iter()
+        .map(|site| {
+            let key = s(site, "key");
+            (key.clone(), crate::health::summary(&health[&key]))
+        })
+        .collect()
+}
+
+fn cached_sites(cache_info: &Value) -> HashMap<String, Value> {
+    let mut cached_sites = HashMap::with_capacity(
+        cache_info["sites"]
+            .as_array()
+            .map_or(0, |sites| sites.len()),
+    );
+    if let Some(sites) = cache_info["sites"].as_array() {
+        for cached in sites {
+            cached_sites
+                .entry(s(cached, "siteKey"))
+                .or_insert_with(|| cached.clone());
+        }
+    }
+    cached_sites
+}
+
+fn site_row_inputs(
+    sites: Vec<Value>,
+    health: &Value,
+    cache_info: &Value,
+) -> Vec<(Value, Value, Value)> {
+    let row_health = health_summaries(health, &sites);
+    let cached_sites = cached_sites(cache_info);
+    sites
+        .into_iter()
+        .map(|site| {
+            let key = s(&site, "key");
+            let health = row_health.get(&key).cloned().unwrap_or(Value::Null);
+            let cached = cached_sites.get(&key).cloned().unwrap_or(Value::Null);
+            (site, health, cached)
+        })
+        .collect()
+}
 
 fn test_site(ui: Ui, key: String, mut results: Signal<Value>, audit: bool) {
     results.write()[&key] = json!({"running":true});
@@ -91,8 +135,15 @@ pub(in crate::ui) fn Sites() -> Element {
         .and_then(|v| v.as_ref().ok())
         .cloned()
         .unwrap_or(Value::Null);
+    let health = ui
+        .backend()
+        .store
+        .read("health", json!({}))
+        .unwrap_or_else(|_| json!({}));
+    let visible_count = visible.len();
+    let rows = site_row_inputs(visible, &health, &cache_info);
     rsx! {div{class:"page",
-        div{class:"page-head",div{div{class:"page-title","影视源"}div{class:"page-sub","共 {total} 个站点 · 启用 {active} 个 · 当前列表 {visible.len()} 个" if spiders>0{" · Spider {spiders} 个"}}}div{class:"page-actions",
+        div{class:"page-head",div{div{class:"page-title","影视源"}div{class:"page-sub","共 {total} 个站点 · 启用 {active} 个 · 当前列表 {visible_count} 个" if spiders>0{" · Spider {spiders} 个"}}}div{class:"page-actions",
             button{class:"btn btn-primary",onclick:move |_|show_add.toggle(),Icon{name:"plus",size:14}"添加影视源"}
             button{class:"btn btn-sm",disabled:*batch_busy.read()||batch.is_empty(),onclick:move |_|{let list=batch.clone();batch_busy.set(true);let mut tests=tests;spawn(async move{for site in list{let key=s(&site,"key");tests.write()[&key]=json!({"running":true});tests.write()[&key]=match crate::diagnostics::test(&ui.backend().catalogue,&key).await{Ok(v)=>v,Err(e)=>json!({"ok":false,"message":format!("{e:#}")})};}ui.refresh();batch_busy.set(false);ui.notify("当前列表已测完","success");});},if *batch_busy.read(){span{class:"spin"}}"测试当前列表"}
             button{class:"btn btn-sm",disabled:to_disable.is_empty(),onclick:move |_|{ui.report(ui.backend().sources.override_site(&to_disable,&json!({"enabled":false})));ui.refresh();},"全部禁用"}
@@ -108,16 +159,17 @@ pub(in crate::ui) fn Sites() -> Element {
             select{class:"input",style:"width:170px",value:"{source}",onchange:move |e|source.set(e.value()),option{value:"","全部配置源"}for name in names{option{value:name.clone(),"{name}"}}}
             button{class:if *enabled.read(){"chip active"}else{"chip"},onclick:move |_|enabled.toggle(),"只看已启用"}
         }
-        div{class:"panel",div{class:"list",for site in visible{SiteRow{key:"{site}",site,tests,audits,cache:cache_info.clone(),oncache:move |_|cache_sequence+=1}}if total==0{Empty{title:"还没有任何影视源",desc:"可以直接添加单个苹果CMS / JSON 接口，也可以在「设置 → 配置源」导入 TVBox 订阅。"}}else if empty{Empty{title:"没有匹配的站点",desc:"换个关键词或清空筛选条件试试。"}}}}
+        div{class:"panel",div{class:"list",for (site,health,cached) in rows{SiteRow{key:"{site}",site,health,cached,tests,audits,oncache:move |_|cache_sequence+=1}}if total==0{Empty{title:"还没有任何影视源",desc:"可以直接添加单个苹果CMS / JSON 接口，也可以在「设置 → 配置源」导入 TVBox 订阅。"}}else if empty{Empty{title:"没有匹配的站点",desc:"换个关键词或清空筛选条件试试。"}}}}
     }}
 }
 
 #[component]
 fn SiteRow(
     site: Value,
+    health: Value,
+    cached: Value,
     tests: Signal<Value>,
     audits: Signal<Value>,
-    cache: Value,
     oncache: Callback<()>,
 ) -> Element {
     let ui = use_context::<Ui>();
@@ -131,16 +183,6 @@ fn SiteRow(
     let test = tests.read()[&key].clone();
     let audit = audits.read()[&key].clone();
     let manual = s(&site, "origin") == "manual";
-    let health = ui
-        .backend()
-        .store
-        .read("health", json!({}))
-        .unwrap_or_else(|_| json!({}));
-    let health = crate::health::summary(&health[&key]);
-    let cached = array(&cache["sites"])
-        .into_iter()
-        .find(|v| s(v, "siteKey") == key)
-        .unwrap_or(Value::Null);
     rsx! {if *editing.read(){LocalEdit{site:site.clone(),onclose:move |_|editing.set(false)}}else{div{class:"list-row",
         Toggle{checked:site["enabled"]==true,disabled:!s(&site,"unsupported").is_empty(),title:"启用 / 停用该站点",onchange:move |value|{ui.report(ui.backend().sources.override_site(std::slice::from_ref(&key_toggle),&json!({"enabled":value})));ui.refresh();}}
         div{class:"list-row-main",div{class:"list-row-title site-name",span{class:"truncate",{s(&site,"name")}}span{class:"tag tag-outline",{type_label(&site)}}if manual{span{class:"tag tag-accent","手动"}}span{class:"tag tag-outline",if site["searchable"]==true{"可搜索"}else{"仅浏览"}}}
@@ -212,9 +254,17 @@ mod native_source_rows {
         test_support::provide_ui();
         let tests = use_signal(|| json!({}));
         let audits = use_signal(|| json!({}));
+        let health = crate::health::summary(&json!({
+            "samples":[{"ok":true,"ms":64,"at":crate::model::now()}]
+        }));
+        let cached = json!({
+            "cached":true,
+            "bytes":2048,
+            "sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        });
         rsx! {
-            SiteRow { site:json!({"key":"native","name":"已迁源","api":"csp_SP360","spiderClass":"com.github.catvod.spider.SP360","enabled":true,"searchable":true}),tests,audits,cache:Value::Null,oncache:|_|{} }
-            SiteRow { site:json!({"key":"pending","name":"未迁源","api":"csp_PendingFixture","spiderClass":"com.github.catvod.spider.PendingFixture","enabled":true,"searchable":true}),tests,audits,cache:Value::Null,oncache:|_|{} }
+            SiteRow { site:json!({"key":"native","name":"已迁源","api":"csp_SP360","spiderClass":"com.github.catvod.spider.SP360","enabled":true,"searchable":true}),health,cached,tests,audits,oncache:|_|{} }
+            SiteRow { site:json!({"key":"pending","name":"未迁源","api":"csp_PendingFixture","spiderClass":"com.github.catvod.spider.PendingFixture","enabled":true,"searchable":true}),health:crate::health::summary(&Value::Null),cached:Value::Null,tests,audits,oncache:|_|{} }
         }
     }
 
@@ -222,9 +272,40 @@ mod native_source_rows {
     async fn registered_and_pending_sources_remain_visible_with_accurate_native_status() {
         let (_folder, dom, _) = test_support::build(harness);
         let view = test_support::rendered(&dom);
-        for label in ["已迁源", "未迁源", "Rust 原生适配器", "Rust 协议待迁移"] {
+        for label in [
+            "已迁源",
+            "未迁源",
+            "Rust 原生适配器",
+            "Rust 协议待迁移",
+            "100% · 64.0ms",
+            "旧缓存（不执行）",
+            "2048",
+            "0123456789ab",
+        ] {
             assert!(view.text.contains(label), "{label}: {}", view.text);
         }
         assert!(!view.text.contains("JVM"), "{}", view.text);
+    }
+
+    #[tokio::test]
+    async fn prepared_rows_preserve_per_site_health_and_first_cache_entry() {
+        let sites = vec![json!({"key":"native"}), json!({"key":"pending"})];
+        let health = json!({
+            "native":{"samples":[{"ok":true,"ms":64,"at":crate::model::now()}]}
+        });
+        let cache_info = json!({
+            "sites":[
+                {"siteKey":"native","cached":true,"bytes":2048},
+                {"siteKey":"native","cached":true,"bytes":4096}
+            ]
+        });
+        let rows = site_row_inputs(sites, &health, &cache_info);
+
+        assert_eq!(rows[0].1["samples"], 1);
+        assert_eq!(rows[0].1["successRate"], 1.0);
+        assert_eq!(rows[0].1["avgMs"].as_f64(), Some(64.0));
+        assert_eq!(rows[0].2["bytes"], 2048);
+        assert_eq!(rows[1].1["samples"], 0);
+        assert!(rows[1].2.is_null());
     }
 }

@@ -1470,6 +1470,31 @@
   gap: 6px;
 }
 
+.live-channels-more {
+  grid-column: 1 / -1;
+  justify-self: center;
+  min-width: 180px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.live-channels-more:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.live-channels-more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .live-channel {
   display: flex;
   align-items: center;

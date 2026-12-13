@@ -115,7 +115,7 @@ function buildVisualUser(input: AiSummaryInput, frames: AiFrame[]): ContentBlock
     blocks.push({
       type: 'image_url',
       // detail:'low' 会先缩到 512×512 再推理，省钱也更快；这些图本来就只有 512 宽
-      image_url: { url: `data:image/jpeg;base64,${frame.b64}`, detail: 'low' }
+      image_url: { url: 'data:image/jpeg;base64,' + frame.b64, detail: 'low' }
     })
   }
   return blocks
@@ -169,14 +169,19 @@ interface CallOptions {
   user: string | ContentBlock[]
   maxTokens: number
   timeout: number
+  signal?: AbortSignal
 }
 
 async function callDeepSeek(cfg: Config, opts: CallOptions): Promise<AiSummaryResult> {
   const controller = new AbortController()
+  const abortForRequest = (): void => controller.abort()
+  if (opts.signal?.aborted) abortForRequest()
+  else opts.signal?.addEventListener('abort', abortForRequest, { once: true })
   const timer = setTimeout(() => controller.abort(), opts.timeout)
   const startedAt = Date.now()
 
   let res: Response
+  let raw: string
   try {
     res = await fetch(cfg.url, {
       method: 'POST',
@@ -197,8 +202,10 @@ async function callDeepSeek(cfg: Config, opts: CallOptions): Promise<AiSummaryRe
         stream: false
       })
     })
+    raw = await res.text()
   } catch (err) {
     const e = err as Error
+    if (opts.signal?.aborted) throw new Error('AI 总结已取消')
     if (e.name === 'AbortError') {
       throw new Error(
         `等 DeepSeek 回复超过 ${Math.round(opts.timeout / 1000)} 秒，先不等了。可以再点一次重试。`
@@ -207,9 +214,9 @@ async function callDeepSeek(cfg: Config, opts: CallOptions): Promise<AiSummaryRe
     throw new Error(`连不上 ${cfg.base}：${e.message}。检查网络，或者系统代理是不是开着但没跑起来。`)
   } finally {
     clearTimeout(timer)
+    opts.signal?.removeEventListener('abort', abortForRequest)
   }
 
-  const raw = await res.text()
   let json: ApiResponse = {}
   try {
     json = JSON.parse(raw) as ApiResponse
@@ -242,30 +249,38 @@ async function callDeepSeek(cfg: Config, opts: CallOptions): Promise<AiSummaryRe
 }
 
 /** 只看站点资料，让模型依据自己的剧集知识写。看不清片的时候用这条。 */
-export async function summarizeEpisode(input: AiSummaryInput): Promise<AiSummaryResult> {
+export async function summarizeEpisode(
+  input: AiSummaryInput,
+  signal?: AbortSignal
+): Promise<AiSummaryResult> {
   const cfg = await loadConfig()
+  if (signal?.aborted) throw new Error('AI 总结已取消')
   return callDeepSeek(cfg, {
     system: SYSTEM_TEXT,
     user: buildUser(input),
     maxTokens: 900,
-    timeout: TIMEOUT
+    timeout: TIMEOUT,
+    signal
   })
 }
 
 /** 抽了画面，让模型真的看一遍。frames 为空时退回文本那条路。 */
 export async function summarizeEpisodeVisual(
   input: AiSummaryInput,
-  frames: AiFrame[]
+  frames: AiFrame[],
+  signal?: AbortSignal
 ): Promise<AiSummaryResult> {
   const usable = frames.filter((f) => typeof f?.b64 === 'string' && f.b64.length > 64).slice(0, MAX_FRAMES)
-  if (!usable.length) return summarizeEpisode(input)
+  if (!usable.length) return summarizeEpisode(input, signal)
 
   const cfg = await loadConfig()
+  if (signal?.aborted) throw new Error('AI 总结已取消')
   return callDeepSeek(cfg, {
     system: SYSTEM_VISUAL,
     user: buildVisualUser(input, usable),
     maxTokens: 1600,
     // 帧多了以后上传 + 推理都慢，按帧数把超时放宽
-    timeout: Math.min(VISUAL_TIMEOUT + usable.length * 1000, 300_000)
+    timeout: Math.min(VISUAL_TIMEOUT + usable.length * 1000, 300_000),
+    signal
   })
 }

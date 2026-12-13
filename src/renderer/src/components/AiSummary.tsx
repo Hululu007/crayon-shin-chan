@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { AiFrame, AiSummaryInput, AiSummaryResult } from '@shared/types'
 import { Icon } from '@/components/icons'
 import { formatClock } from '@/utils/format'
 import { captureFrames, planFrames, type FrameProgress } from '@/utils/frames'
+import { RequestGeneration } from '@/utils/requestGeneration'
 
 interface Props {
   /** 这一集的资料，变化时由外面用 key 重建组件，所以这里不用自己清状态 */
@@ -42,18 +43,66 @@ export function AiSummary({ input, hasKey, getVideo }: Props): JSX.Element {
   const [result, setResult] = useState<AiSummaryResult | null>(null)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
-  const cancelRef = useRef({ current: false })
+  const runRequests = useRef(new RequestGeneration())
+  const cancelRef = useRef<{ current: boolean } | null>(null)
+  const captureTaskRef = useRef<Promise<AiFrame[]> | null>(null)
+  const aiRequestRef = useRef<string | null>(null)
 
   const busy = phase !== 'idle'
 
-  const idle = (): void => {
+  const cancelAiRequest = (): void => {
+    const requestId = aiRequestRef.current
+    if (!requestId) return
+    aiRequestRef.current = null
+    window.api.ai.cancel(requestId)
+  }
+
+  const beginRun = (): number => {
+    cancelAiRequest()
+    if (cancelRef.current) cancelRef.current.current = true
+    cancelRef.current = null
+    return runRequests.current.next()
+  }
+
+  const finishRun = (
+    runId: number,
+    cancel?: { current: boolean }
+  ): void => {
+    if (!runRequests.current.isCurrent(runId)) return
     setPhase('idle')
     setProgress(null)
-    cancelRef.current = { current: false }
+    if (cancelRef.current === cancel) cancelRef.current = null
+  }
+
+  const invalidateRun = (): void => {
+    cancelAiRequest()
+    if (cancelRef.current) cancelRef.current.current = true
+    cancelRef.current = null
+    runRequests.current.invalidate()
+  }
+
+  useEffect(
+    () => () => {
+      const requestId = aiRequestRef.current
+      if (requestId) window.api.ai.cancel(requestId)
+      aiRequestRef.current = null
+      if (cancelRef.current) cancelRef.current.current = true
+      cancelRef.current = null
+      runRequests.current.invalidate()
+    },
+    []
+  )
+
+  const stopRun = (): void => {
+    invalidateRun()
+    setPhase('idle')
+    setProgress(null)
   }
 
   const reset = (): void => {
-    idle()
+    invalidateRun()
+    setPhase('idle')
+    setProgress(null)
     setResult(null)
     setError('')
     setCopied(false)
@@ -62,17 +111,24 @@ export function AiSummary({ input, hasKey, getVideo }: Props): JSX.Element {
 
   /** 只看资料：不抽帧，直接问 */
   const runText = async (): Promise<void> => {
+    const runId = beginRun()
+    const requestId = globalThis.crypto.randomUUID()
+    aiRequestRef.current = requestId
     setMode('text')
     setResult(null)
     setError('')
     setCopied(false)
     setPhase('summarize')
     try {
-      setResult(await window.api.ai.summarize(input))
+      const summary = await window.api.ai.summarize(input, requestId)
+      if (!runRequests.current.isCurrent(runId)) return
+      setResult(summary)
     } catch (err) {
+      if (!runRequests.current.isCurrent(runId)) return
       setError((err as Error).message)
     } finally {
-      idle()
+      if (aiRequestRef.current === requestId) aiRequestRef.current = null
+      finishRun(runId)
     }
   }
 
@@ -83,42 +139,63 @@ export function AiSummary({ input, hasKey, getVideo }: Props): JSX.Element {
       setError('播放器还没准备好。等画面出来再点，或者先点「只看资料」跳过着片。')
       return
     }
+    const runId = beginRun()
+    const cancel = { current: false }
+    cancelRef.current = cancel
     setMode('visual')
     setResult(null)
     setError('')
     setCopied(false)
     setFrames([])
-    cancelRef.current = { current: false }
     setPhase('capture')
+    let aiRequestId: string | null = null
 
-    let shots: AiFrame[] = []
     try {
-      shots = await captureFrames(video, {
+      // Stop 只能标记取消，底层 seek 完成前仍会短暂占用 video；串行化后续抽帧，
+      // 避免旧任务的恢复播放位置与新任务互相覆盖。
+      const previousCapture = captureTaskRef.current
+      if (previousCapture) await previousCapture.catch(() => [])
+      if (!runRequests.current.isCurrent(runId) || cancel.current) return
+
+      const captureTask = captureFrames(video, {
         interval: INTERVAL,
         maxFrames: MAX_FRAMES,
         width: 512,
         quality: 0.7,
-        onProgress: setProgress,
-        cancel: cancelRef.current
+        onProgress: (nextProgress) => {
+          if (runRequests.current.isCurrent(runId) && !cancel.current) {
+            setProgress(nextProgress)
+          }
+        },
+        cancel
       })
-    } catch (err) {
-      setError((err as Error).message)
-      idle()
-      return
-    }
-    if (cancelRef.current.current || !shots.length) {
-      idle()
-      return
-    }
+      captureTaskRef.current = captureTask
+      let shots: AiFrame[]
+      try {
+        shots = await captureTask
+      } finally {
+        if (captureTaskRef.current === captureTask) captureTaskRef.current = null
+      }
+      if (!runRequests.current.isCurrent(runId) || cancel.current || !shots.length) return
 
-    setFrames(shots)
-    setPhase('summarize')
-    try {
-      setResult(await window.api.ai.summarizeVisual(input, shots.slice(0, SEND_FRAMES)))
+      setFrames(shots)
+      setPhase('summarize')
+      const requestId = globalThis.crypto.randomUUID()
+      aiRequestId = requestId
+      aiRequestRef.current = requestId
+      const summary = await window.api.ai.summarizeVisual(
+        input,
+        shots.slice(0, SEND_FRAMES),
+        requestId
+      )
+      if (!runRequests.current.isCurrent(runId) || cancel.current) return
+      setResult(summary)
     } catch (err) {
+      if (!runRequests.current.isCurrent(runId) || cancel.current) return
       setError((err as Error).message)
     } finally {
-      idle()
+      if (aiRequestId && aiRequestRef.current === aiRequestId) aiRequestRef.current = null
+      finishRun(runId, cancel)
     }
   }
 
@@ -223,9 +300,7 @@ export function AiSummary({ input, hasKey, getVideo }: Props): JSX.Element {
               type="button"
               className="btn btn-sm"
               style={{ marginLeft: 8 }}
-              onClick={() => {
-                cancelRef.current.current = true
-              }}
+              onClick={stopRun}
             >
               停止
             </button>
@@ -239,6 +314,14 @@ export function AiSummary({ input, hasKey, getVideo }: Props): JSX.Element {
           {mode === 'visual'
             ? `正在让 DeepSeek 看这 ${frames.length || estimate} 张画面并写剧情…`
             : '正在让 DeepSeek 写这一集的剧情，通常几秒就好…'}
+          <button
+            type="button"
+            className="btn btn-sm"
+            style={{ marginLeft: 8 }}
+            onClick={stopRun}
+          >
+            停止
+          </button>
         </div>
       ) : null}
 

@@ -320,14 +320,31 @@ window.__crayonDrawDanmaku = function drawDanmaku(art, plan) {
       Object.assign(node.style, { position: 'absolute', left: '0', top: '0', whiteSpace: 'pre', fontWeight: '600', lineHeight: '1.2', textShadow: '1px 1px 2px #000', willChange: 'transform' })
       nodes.set(sprite.id, node); art.__danmakuLayer.appendChild(node)
     }
-    node.getAnimations().forEach((animation) => animation.cancel())
     node.textContent = sprite.text; node.style.color = sprite.color; node.style.fontSize = sprite.fontSize + 'px'
     const start = 'translate(' + sprite.x + 'px,' + sprite.y + 'px)'
     const end = 'translate(' + sprite.toX + 'px,' + sprite.y + 'px)'
     node.style.transform = start
-    if (!plan.paused && sprite.remainingMs > 0) node.animate([{ transform: start }, { transform: end }], { duration: sprite.remainingMs, easing: 'linear', fill: 'forwards' })
+    let animation = node.__crayonDanmakuAnimation
+    if (plan.paused || sprite.remainingMs <= 0) {
+      if (animation && animation.playState !== 'idle') animation.cancel()
+    } else {
+      const keyframes = [{ transform: start }, { transform: end }]
+      if (animation?.effect) {
+        animation.effect.setKeyframes(keyframes)
+        animation.effect.updateTiming({ duration: sprite.remainingMs, easing: 'linear', fill: 'forwards' })
+        animation.currentTime = 0
+        animation.play()
+      } else {
+        animation = node.animate(keyframes, { duration: sprite.remainingMs, easing: 'linear', fill: 'forwards' })
+        node.__crayonDanmakuAnimation = animation
+      }
+    }
   }
-  for (const [id, node] of nodes) if (!keep.has(id)) { node.getAnimations().forEach((animation) => animation.cancel()); node.remove(); nodes.delete(id) }
+  for (const [id, node] of nodes) if (!keep.has(id)) {
+    const animation = node.__crayonDanmakuAnimation
+    if (animation && animation.playState !== 'idle') animation.cancel()
+    node.remove(); nodes.delete(id)
+  }
   art.__danmakuPlan = plan
   return true
 }

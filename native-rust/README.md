@@ -1,6 +1,6 @@
 # Rust 桌面实现
 
-本文对应 **v0.1.15、2026-12-09 的 Rust 工作区**。全量重构仍在进行；本机合同、限定媒体样本、适配器注册覆盖和正式交付分别记录，不能相互替代。使用与迁移见 [根 README](../README.md)，旧版本变化见 [CHANGELOG](../CHANGELOG.md)。
+本文对应 **v0.1.16、2026-12-13 的 Rust 工作区**。全量重构仍在进行；本机合同、限定媒体样本、适配器注册覆盖和正式交付分别记录，不能相互替代。使用与迁移见 [根 README](../README.md)，版本变化见 [CHANGELOG](../CHANGELOG.md)。
 
 ## 架构与边界
 
@@ -232,9 +232,30 @@ release 命令对照 Cargo、兼容清单、资产、显式 / 标签版本，验
 
 缺少许可证正文的 crates.io 发布包通过 [固定许可补充清单](licenses/rust-supplements/README.md) 补齐：55 个精确依赖版本绑定包 SHA256、可用的 Git 提交、声明与来源，19 个正文文件按摘要校验。保留上游正文与 Cargo 原始作者；上游也缺正文时使用独立固定提交的 SPDX 标准文本。未知项、身份变化或正文损坏仍拒绝打包，运行打包工具不联网补下载。
 
-主 CI 全部质量门禁与桌面构建使用 Cargo。发布工作流在 `v*` 标签或手动触发时生成便携 artifacts，权限为 `contents: read`，不创建草稿 / 正式 GitHub Release；v0.1.14 正式 Release 另行上传已校验的便携 ZIP 与摘要。当前没有 Rust 原生安装器、卸载器、签名或自动更新；旧 Node / NSIS 安装链只属于历史版本。v0.1.13 历史 Release 仍含旧 Spider 运行时。
+主 CI 全部质量门禁与桌面构建使用 Cargo。推送 `v*` 标签或手动触发会生成并验证 Windows x64 便携 ZIP、SHA256 与发布说明，作为 Actions artifact 上传；该 workflow 不创建 GitHub Release。正式 Release 单独发布已校验资产。v0.1.16 是当前便携发布版本；当前没有 Rust 原生安装器、卸载器、签名或自动更新。v0.1.13 历史包仍含旧 Spider 运行时。
 
-## 本机验证记录（2026-12-06）
+## 本机验证记录
+
+### v0.1.16（2026-12-13）
+
+本轮实际执行的结果如下：
+
+| 检查 | 结果 |
+|---|---|
+| `cargo fmt --all -- --check` | 通过 |
+| desktop / core 两配置严格 Clippy（`-D warnings`） | 通过 |
+| desktop workspace 全 targets 测试 | 通过，0 失败 |
+| `--no-default-features` workspace 全 targets 测试 | 通过，0 失败 |
+| 内嵌资产 | 26 项，SHA256、版本、许可均通过 |
+| `cargo xtask release check` | 通过，源码版本 `0.1.16` |
+| MSVC Release 构建 | 通过，Windows x64 `crayon-rust.exe` |
+| `cargo xtask release package` | 通过，生成 portable ZIP、SHA256 和说明 |
+| `cargo xtask release verify` | 通过，ZIP 内容、PE 版本资源和清单复验通过 |
+
+本地生成的 ZIP 为 `CrayonShinChan-0.1.16-rust-x64.zip`，大小 39,928,402 字节，SHA256 为
+`63ab9f7e5509ec135d480e34dbafe912e8831650c6b114cc508c0fd3e0680e10`。两套 workspace 测试采用单任务串行执行，以避免 Windows 并行链接时的页面文件峰值；串行结果均为 0 失败。该记录覆盖源码合同和发布包完整性，不代表所有公网源、WebView2 编解码、硬件、账号或安装升级矩阵均已验收。
+
+### v0.1.14（2026-12-06）
 
 ### 本次缺陷修复门禁（v0.1.14）
 

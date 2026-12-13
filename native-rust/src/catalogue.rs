@@ -25,6 +25,35 @@ pub struct Catalogue {
 pub type SearchProgress = Arc<dyn Fn(Value, usize, usize) + Send + Sync>;
 pub type LoadProgress = Arc<dyn Fn(Value) + Send + Sync>;
 
+struct SearchRank {
+    site: Value,
+    cooling: bool,
+    spider: bool,
+    score: f64,
+}
+
+fn rank_search_sites(sites: Vec<Value>, health: &Value) -> Vec<SearchRank> {
+    let mut ranked: Vec<_> = sites
+        .into_iter()
+        .map(|site| {
+            let record = &health[s(&site, "key")];
+            SearchRank {
+                cooling: health::cooling(record),
+                spider: !s(&site, "spiderClass").is_empty(),
+                score: number(&health::summary(record)["score"], 0.5),
+                site,
+            }
+        })
+        .collect();
+    ranked.sort_by(|left, right| {
+        left.cooling
+            .cmp(&right.cooling)
+            .then_with(|| left.spider.cmp(&right.spider))
+            .then_with(|| right.score.total_cmp(&left.score))
+    });
+    ranked
+}
+
 impl Catalogue {
     pub fn new(sources: Arc<Sources>) -> Self {
         let spider = Arc::new(Spider::new(sources.store.clone(), sources.net.clone()));
@@ -247,7 +276,7 @@ impl Catalogue {
             return Ok(json!({"wd":keyword,"ms":0,"total":0,"results":[],"cancelled":false}));
         }
         let selected = array(&options["sites"]);
-        let mut sites: Vec<_> = self
+        let sites: Vec<_> = self
             .sources
             .sites()?
             .into_iter()
@@ -259,28 +288,17 @@ impl Catalogue {
             })
             .collect();
         let health = self.sources.store.read("health", json!({}))?;
-        sites.sort_by(|a, b| {
-            let left = &health[s(a, "key")];
-            let right = &health[s(b, "key")];
-            health::cooling(left)
-                .cmp(&health::cooling(right))
-                .then_with(|| {
-                    (!s(a, "spiderClass").is_empty()).cmp(&(!s(b, "spiderClass").is_empty()))
-                })
-                .then_with(|| {
-                    number(&health::summary(right)["score"], 0.5)
-                        .total_cmp(&number(&health::summary(left)["score"], 0.5))
-                })
-        });
+        let sites = rank_search_sites(sites, &health);
         let total = sites.len();
         let concurrency =
             number(&options["concurrency"], self.concurrency() as f64).clamp(1.0, 32.0) as usize;
         let limit = number(&options["limitPerSite"], 30.0).clamp(1.0, 500.0) as usize;
         let batch = health::Batch::new(&self.sources.store);
-        let mut tasks = stream::iter(sites.into_iter().map(|site| {
+        let mut tasks = stream::iter(sites.into_iter().map(|rank| {
+            let SearchRank { site, .. } = rank;
+            let cooling = health::cooling(&health[s(&site, "key")]);
             let cancel = cancel.clone();
             let batch = &batch;
-            let cooling = health::cooling(&health[s(&site, "key")]);
             async move {
                 if cooling {
                     fail(&site, "该站点连续失败，冷却中", 0)
@@ -715,4 +733,55 @@ pub fn interleave(lists: &[Vec<Value>]) -> Vec<Value> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rank_search_sites;
+    use crate::model::s;
+    use serde_json::{Value, json};
+
+    fn site(key: &str, spider: bool) -> Value {
+        json!({
+            "key":key,
+            "spiderClass":if spider { "fixture" } else { "" }
+        })
+    }
+
+    #[test]
+    fn search_ranking_preserves_cooling_spider_score_and_stable_tie_priorities() {
+        let sites = vec![
+            site("good-first", false),
+            site("spider-good", true),
+            site("poor", false),
+            site("good-second", false),
+            site("cooling", false),
+        ];
+        let health = json!({
+            "good-first":{"samples":[{"ok":true,"ms":10,"at":0}]},
+            "spider-good":{"samples":[{"ok":true,"ms":10,"at":0}]},
+            "poor":{"samples":[{"ok":false,"ms":3000,"at":0}]},
+            "good-second":{"samples":[{"ok":true,"ms":10,"at":0}]},
+            "cooling":{
+                "samples":[{"ok":true,"ms":10,"at":0}],
+                "cooldownUntil":9999999999999_i64
+            }
+        });
+
+        let ranked = rank_search_sites(sites, &health)
+            .into_iter()
+            .map(|rank| s(&rank.site, "key").to_owned())
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            ranked,
+            [
+                "good-first",
+                "good-second",
+                "poor",
+                "spider-good",
+                "cooling"
+            ]
+        );
+    }
 }

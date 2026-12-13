@@ -119,6 +119,11 @@ export function Search(): JSX.Element {
     setParams({}, { replace: true })
   }
 
+  function retrySearch(): void {
+    lastRun.current = wdParam
+    void runSearch(wdParam, search.scope)
+  }
+
   const busy = isBrowsing ? browse.running : search.running
   const progressTotal = search.total || usable.length
 
@@ -243,6 +248,20 @@ export function Search(): JSX.Element {
               <span className="chip-count">{r.list.length}</span>
             </button>
           ))}
+        </div>
+      ) : null}
+
+      {usable.length && !isBrowsing && search.error ? (
+        <div
+          className="banner banner-danger hstack"
+          role="alert"
+          style={{ justifyContent: 'space-between', gap: 12 }}
+        >
+          <span>搜索失败：{search.error}</span>
+          <button type="button" className="btn btn-sm" onClick={retrySearch}>
+            <Icon name="refresh" size={13} />
+            重试
+          </button>
         </div>
       ) : null}
 

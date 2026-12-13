@@ -11,7 +11,7 @@ use crayon_core::{
 use serde_json::json;
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -823,6 +823,115 @@ async fn multirepo_keeps_child_resources_headers_and_home_sections() {
 }
 
 #[tokio::test]
+async fn multirepo_child_sync_is_bounded_ordered_and_measured() {
+    const CHILDREN: usize = 8;
+    const DELAY_STEP_MS: u64 = 20;
+
+    let active = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+    let completed = Arc::new(Mutex::new(Vec::new()));
+    let mut router = Router::new().route(
+        "/index.json",
+        get(|| async {
+            axum::Json(json!({
+                "urls": (0..CHILDREN)
+                    .map(|index| json!({
+                        "name": format!("子仓-{index}"),
+                        "url": format!("./child-{index}.json")
+                    }))
+                    .collect::<Vec<_>>()
+            }))
+        }),
+    );
+    for index in 0..CHILDREN {
+        let active = active.clone();
+        let peak = peak.clone();
+        let completed = completed.clone();
+        let path = format!("/child-{index}.json");
+        router = router.route(
+            &path,
+            get(move || {
+                let active = active.clone();
+                let peak = peak.clone();
+                let completed = completed.clone();
+                async move {
+                    let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(current, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(
+                        DELAY_STEP_MS * (4 - index as u64 % 4),
+                    ))
+                    .await;
+                    completed.lock().unwrap().push(index);
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    axum::Json(json!({
+                        "sites": [{
+                            "key": format!("site-{index}"),
+                            "name": format!("站点-{index}"),
+                            "api": "https://catalogue.invalid/api.php"
+                        }]
+                    }))
+                }
+            }),
+        );
+    }
+
+    let server = Server::new(router).await;
+    let folder = tempfile::tempdir().unwrap();
+    let sources = Sources::new(Arc::new(Store::open(folder.path()).unwrap())).unwrap();
+    let source = sources
+        .add(&json!({"url":format!("{}/index.json", server.address)}))
+        .unwrap();
+    let mut samples_ms = Vec::new();
+    let mut last_result = serde_json::Value::Null;
+
+    for round in 0..6 {
+        let started = Instant::now();
+        last_result = sources.sync(source["id"].as_str().unwrap()).await.unwrap();
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        if round > 0 {
+            samples_ms.push(elapsed_ms);
+        }
+    }
+
+    samples_ms.sort_by(f64::total_cmp);
+    let repo_names = last_result["repos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|repo| repo["name"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        repo_names,
+        (0..CHILDREN)
+            .map(|index| format!("子仓-{index}"))
+            .collect::<Vec<_>>()
+    );
+    assert_ne!(
+        &completed.lock().unwrap()[..4],
+        &[0, 1, 2, 3],
+        "fixture must finish the first four requests out of order"
+    );
+    let site_keys = last_result["raw"]["sites"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|site| site["key"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        site_keys,
+        (0..CHILDREN)
+            .map(|index| format!("site-{index}"))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(peak.load(Ordering::SeqCst), 4);
+    println!(
+        "[PERF AFTER] multi-repo children={CHILDREN} delay_step_ms={DELAY_STEP_MS} max_concurrency={} median_sync_ms={:.2} samples_ms={samples_ms:?}",
+        peak.load(Ordering::SeqCst),
+        samples_ms[2],
+    );
+}
+
+#[tokio::test]
 async fn sync_coalesces_requests_and_preserves_edits_made_while_loading() {
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
@@ -872,10 +981,13 @@ async fn sync_coalesces_requests_and_preserves_edits_made_while_loading() {
         .unwrap();
     release.notify_one();
     let result = first.await.unwrap().unwrap();
-    second.await.unwrap().unwrap();
+    let coalesced = second.await.unwrap().unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(result["enabled"], false);
     assert_eq!(result["name"], "new");
+    assert_eq!(coalesced["enabled"], false);
+    assert_eq!(coalesced["name"], "new");
+    assert_eq!(coalesced["raw"], result["raw"]);
     assert!(sources.sites().unwrap().is_empty());
 }
 

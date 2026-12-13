@@ -3,9 +3,9 @@
   "components": [
     {
       "name": "crayon-rust",
-      "version": "0.1.15",
+      "version": "0.1.16",
       "license": "MIT",
-      "source": "https://github.com/byqianye/crayon-shin-chan/tree/v0.1.15",
+      "source": "https://github.com/byqianye/crayon-shin-chan/tree/v0.1.16",
       "licenseFiles": [
         "licenses/crayon-rust/LICENSE"
       ]
@@ -220,8 +220,8 @@
     {
       "path": "styles/pages.css",
       "component": "crayon-rust",
-      "bytes": 32062,
-      "sha256": "78f67821ed35af53b520d088469bc5bda2b4477253ebf567b13e1dc76d770888"
+      "bytes": 32575,
+      "sha256": "baa1cfd2e5684b6cd150704362e1fb35a9048191b21f5779a09b9e70db4b7c4b"
     },
     {
       "path": "styles/tokens.css",
