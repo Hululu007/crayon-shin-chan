@@ -253,7 +253,7 @@ release 命令对照 Cargo、兼容清单、资产、显式 / 标签版本，验
 | `cargo xtask release verify` | 通过，ZIP 内容、PE 版本资源和清单复验通过 |
 
 本地生成的 ZIP 为 `CrayonShinChan-0.2.0-rust-x64.zip`，大小 39,751,245 字节，SHA256 为
-`43d85db92c4e0308e3d6c7310b5aaa9b0866060a6463ebbbfc9c3bbe8248a514`。桌面 workspace 串行测试为 471 项通过、0 失败、3 项既有忽略；core workspace 为 378 项通过、0 失败、1 项既有忽略。core 测试使用唯一回调端口避免并行夹具冲突；本机测试关闭调试符号以避免 MSVC PDB 链接器资源错误。该记录不代表所有公网源、WebView2 编解码、硬件、账号或安装升级矩阵均已验收。
+`43d85db92c4e0308e3d6c7310b5aaa9b0866060a6463ebbbfc9c3bbe8248a514`。桌面与 core workspace 的全 targets 串行测试均通过且无失败；core 测试使用唯一回调端口避免并行夹具冲突，本机测试关闭调试符号以避免 MSVC PDB 链接器资源错误。该记录不代表所有公网源、WebView2 编解码、硬件、账号或安装升级矩阵均已验收。
 
 ### v0.1.16（2026-12-13）
 
