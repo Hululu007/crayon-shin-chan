@@ -364,15 +364,23 @@ impl Sources {
     }
 
     pub async fn sync_all(&self) -> Result<Vec<Value>> {
-        let mut out = Vec::new();
-        for source in self
+        let ids = self
             .list()?
             .into_iter()
             .filter(|v| flag(&v["enabled"], true))
-        {
-            out.push(self.sync(&s(&source, "id")).await?);
-        }
-        Ok(out)
+            .map(|source| s(&source, "id"))
+            .collect::<Vec<_>>();
+        let mut results =
+            stream::iter(ids.into_iter().enumerate().map(|(index, id)| async move {
+                self.sync(&id).await.map(|value| (index, value))
+            }))
+            .buffer_unordered(MULTIREPO_SYNC_CONCURRENCY)
+            .collect::<Vec<_>>()
+            .await
+            .into_iter()
+            .collect::<Result<Vec<_>>>()?;
+        results.sort_by_key(|(index, _)| *index);
+        Ok(results.into_iter().map(|(_, value)| value).collect())
     }
 
     pub fn tombstones(&self) -> Result<Value> {
