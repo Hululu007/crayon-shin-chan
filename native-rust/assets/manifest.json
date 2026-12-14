@@ -214,8 +214,8 @@
     {
       "path": "styles/global.css",
       "component": "crayon-rust",
-      "bytes": 14988,
-      "sha256": "c890c7ff692b4bf3eeec7bb46076ca8bef51921049d4385770003a6f5eedfddb"
+      "bytes": 15317,
+      "sha256": "ded0078394dc3c9881c3dd139e8f42040cdd05fcc80077bd2edfa614e62579b2"
     },
     {
       "path": "styles/pages.css",

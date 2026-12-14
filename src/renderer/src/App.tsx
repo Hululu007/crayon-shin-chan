@@ -43,7 +43,13 @@ export default function App(): JSX.Element {
       <div className="app-main">
         <TopBar />
         <main className="app-content">
-          <Suspense fallback={<div className="page" role="status">正在加载页面…</div>}>
+          <Suspense
+            fallback={
+              <div className="page" role="status" aria-live="polite" aria-busy="true">
+                正在加载页面…
+              </div>
+            }
+          >
             <Routes>
               <Route path="/" element={noSources ? <FirstRun /> : <Home />} />
               <Route path="/search" element={<Search />} />

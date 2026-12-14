@@ -183,7 +183,7 @@ pub(super) fn Empty(
     #[props(default)] desc: String,
     #[props(default)] children: Element,
 ) -> Element {
-    let view = rsx! {div{class:"empty",div{class:"empty-icon",Icon{name:"grid",size:26}}div{class:"empty-title","{title}"}div{class:"empty-desc","{desc}"}div{class:"empty-actions",{children}}}};
+    let view = rsx! {div{class:"empty",role:"status",div{class:"empty-icon",Icon{name:"grid",size:26}}div{class:"empty-title","{title}"}div{class:"empty-desc","{desc}"}div{class:"empty-actions",{children}}}};
     view
 }
 #[component]
@@ -195,7 +195,7 @@ pub(super) fn Loading(#[props(default="正在加载…".into())] text: String) -
 #[component]
 pub(super) fn Poster(src: String, name: String, #[props(default)] class: String) -> Element {
     let mut failed = use_signal(|| false);
-    rsx! {div{class:"poster {class}",if !src.is_empty()&&!*failed.read(){img{src,alt:"",loading:"lazy",decoding:"async",draggable:"false",onerror:move|_|failed.set(true)}}else{span{class:"poster-fallback","{name.trim().chars().next().unwrap_or('?')}"}}}}
+    rsx! {div{class:"poster {class}",if !src.is_empty()&&!*failed.read(){img{src,alt:"{name}海报",loading:"lazy",decoding:"async",draggable:"false",onerror:move|_|failed.set(true)}}else{span{class:"poster-fallback",role:"img","aria-label":"{name}海报不可用","{name.trim().chars().next().unwrap_or('?')}"}}}}
 }
 fn card_target(vod: &Value) -> Result<Page> {
     let id = s(vod, "vod_id");
@@ -218,7 +218,7 @@ pub(super) fn VodCard(vod: Value) -> Element {
     let site = s(&vod, "siteName");
     let remarks = s(&vod, "vod_remarks");
     let score = s(&vod, "vod_score");
-    rsx! {a{href:"#",class:"vod-card",onclick:move|e|{e.prevent_default();match &target {Ok(page)=>ui.go(page.clone()),Err(error)=>ui.notify(error,"danger")}},Poster{key:"{vod}",src:s(&vod,"vod_pic"),name:name.clone()}div{class:"vod-card-body",div{class:"vod-card-title",title:name.clone(),"{name}"}div{class:"vod-card-meta",span{class:"vod-card-remarks","{remarks}"}if number(&vod["vod_score"],0.0)>0.0{span{class:"vod-card-score","{score}"}}}}div{class:"vod-card-footer",span{class:"tag tag-outline","{site}"}if count>1{span{class:"tag tag-accent","{count} 个源"}}}}}
+    rsx! {a{href:"#",class:"vod-card","aria-label":"打开 {name}",onclick:move|e|{e.prevent_default();match &target {Ok(page)=>ui.go(page.clone()),Err(error)=>ui.notify(error,"danger")}},Poster{key:"{vod}",src:s(&vod,"vod_pic"),name:name.clone()}div{class:"vod-card-body",div{class:"vod-card-title",title:name.clone(),"{name}"}div{class:"vod-card-meta",span{class:"vod-card-remarks","{remarks}"}if number(&vod["vod_score"],0.0)>0.0{span{class:"vod-card-score","{score}"}}}}div{class:"vod-card-footer",span{class:"tag tag-outline","{site}"}if count>1{span{class:"tag tag-accent","{count} 个源"}}}}}
 }
 #[component]
 pub(super) fn FirstRun() -> Element {

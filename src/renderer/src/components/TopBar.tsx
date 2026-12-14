@@ -29,19 +29,25 @@ export function TopBar(): JSX.Element {
 
   return (
     <header className="topbar">
-      <div className="search-box">
+      <form
+        className="search-box"
+        role="search"
+        onSubmit={(event) => {
+          event.preventDefault()
+          submit()
+        }}
+      >
         <span className="search-icon">
           <Icon name="search" size={15} />
         </span>
         <input
+          type="search"
           value={keyword}
+          aria-label="搜索影片、剧集或动漫"
           placeholder="搜索影片、剧集、动漫…（回车聚合全部站点）"
           onChange={(e) => setKeyword(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') submit()
-          }}
         />
-      </div>
+      </form>
 
       <div className="topbar-spacer" />
 
@@ -49,10 +55,11 @@ export function TopBar(): JSX.Element {
         type="button"
         className="btn btn-ghost btn-sm"
         disabled={busy}
+        aria-busy={busy}
         onClick={() => void syncAll()}
         title="重新拉取所有已启用的配置源"
       >
-        {busy ? <span className="spin" /> : <Icon name="refresh" size={14} />} 同步配置
+        {busy ? <span className="spin" aria-hidden="true" /> : <Icon name="refresh" size={14} />} 同步配置
       </button>
 
       <span className="tag tag-outline mono" title={`用户数据目录：${info?.userData ?? ''}`}>

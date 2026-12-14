@@ -33,7 +33,7 @@ export function Sidebar(): JSX.Element {
         <div className="sidebar-name">蜡笔小新</div>
       </div>
 
-      <nav className="sidebar-nav">
+      <nav className="sidebar-nav" aria-label="主导航">
         {nav.map((item) => (
           <NavLink
             key={item.to}
@@ -56,6 +56,8 @@ export function Sidebar(): JSX.Element {
           type="button"
           className="nav-item"
           title={collapsed ? '展开侧栏' : '收起侧栏'}
+          aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
+          aria-expanded={!collapsed}
           onClick={() => void updateSettings({ sidebarCollapsed: !collapsed })}
         >
           <span className="nav-icon">
