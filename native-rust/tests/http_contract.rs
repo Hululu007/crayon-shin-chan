@@ -92,6 +92,38 @@ async fn content_length_above_limit_is_rejected_before_the_body_arrives() {
 }
 
 #[tokio::test]
+async fn oversized_request_body_is_rejected_before_connecting() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/fixture", listener.local_addr().unwrap());
+    let body = vec![b'x'; 32 * 1024 * 1024 + 1];
+    let result = Net::new()
+        .unwrap()
+        .request_limited(
+            Request {
+                url: &address,
+                method: Method::POST,
+                headers: &json!({"Content-Type":"application/octet-stream"}),
+                body: Some(body),
+                timeout: 30.0,
+                allow_http_error: false,
+            },
+            &CancellationToken::new(),
+            1024,
+        )
+        .await;
+    assert!(
+        result.unwrap_err().to_string().contains("33554432 字节"),
+        "oversized request bodies must be rejected locally"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err(),
+        "the request must fail before opening a connection"
+    );
+}
+
+#[tokio::test]
 async fn limited_get_keeps_exact_limits_for_chunked_and_unknown_lengths() {
     for (headers, body) in [
         ("Connection: close\r\n", b"abcd".to_vec()),

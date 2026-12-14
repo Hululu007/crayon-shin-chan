@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 pub const DEFAULT_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 pub const CONFIG_UA: &str = "okhttp/3.12.0";
 const DEFAULT_RESPONSE_BYTES: usize = 200 * 1024 * 1024;
+const MAX_REQUEST_BODY_BYTES: usize = 32 * 1024 * 1024;
 
 pub fn is_http_url(input: &str) -> bool {
     url::Url::parse(input).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
@@ -110,6 +111,12 @@ impl Net {
         let parsed = url::Url::parse(url).context("请求地址无效")?;
         if !matches!(parsed.scheme(), "http" | "https") {
             bail!("请求地址必须使用 HTTP 或 HTTPS");
+        }
+        if body
+            .as_ref()
+            .is_some_and(|body| body.len() > MAX_REQUEST_BODY_BYTES)
+        {
+            bail!("请求体超过 {MAX_REQUEST_BODY_BYTES} 字节上限");
         }
         let headers = header_map(headers)?;
         let mut builder = self
