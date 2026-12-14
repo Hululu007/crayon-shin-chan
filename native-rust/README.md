@@ -140,7 +140,7 @@ eD2k 尚不支持 Kad、Low-ID 回调、IPv6、压缩、混淆及其他 eMule �
 
 | 范围 | 当前行为与边界 |
 |---|---|
-| AppGet / AppDrama2 / AppRJ / AppQi | 对应精确缓存版本的协议与 ext；同名异版不能混用。AppRJ 依实际顺序验证解析器，不提前执行备用解析器；部分外部通用解析仍未迁移 |
+| AppGet / AppDrama2 / AppRJ / AppQi | 对应精确缓存版本的协议与 ext；同名异版不能混用。AppRJ 按源返回的 `parse_urls` 顺序请求解析器，支持跨源地址且不转发源凭据、不跟随跨源重定向；AppGet / AppQi 部分外部解析仍未迁移 |
 | Gulu | 原生握手、协议与显式 server 解析；`server=false` 不透明模板依赖的本地算法尚缺，明确报错，不请求通用模板解析服务 |
 | Czsapp / Ddys | Rust AES-CBC、gzip、WebVTT 字幕处理；字幕失败独立报告，不丢弃有效视频，取消向上传播。Czsapp iframe 页面只接收源站同源两种已知协议 |
 | Bdys | 需显式 `ext` 根地址或 `native.baseUrl`；3354 字节前缀 + gzip 封装 HLS 在 Rust 解包，清单限 1 MiB，只支持完整明文 VOD TS，不支持封装内加密 / 变体 / 未登记指令 |

@@ -841,7 +841,7 @@ pub fn native_manifest(site: &Value) -> Option<Value> {
         manifest["fixture"] = json!("spider-apprj-contract-v1");
         manifest["protocol"] = json!("apprj-v3-multipart-md5-v1");
         manifest["params"]["search"]["pg"] = json!("1 only; legacy search has no paging protocol");
-        manifest["limits"] = json!({"maxItems":20000,"maxParsers":32,"externalParser":"unsupported; source-owned parse_urls only","danmaku":"Rust sourceDanmaku title/index matching"});
+        manifest["limits"] = json!({"maxItems":20000,"maxParsers":32,"externalParser":"source-owned parse_urls in order; no cross-origin redirects","danmaku":"Rust sourceDanmaku title/index matching"});
     }
     if id == "appget" {
         manifest["fixture"] = json!("spider-appget-contract-v1");

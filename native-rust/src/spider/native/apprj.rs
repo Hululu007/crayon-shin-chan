@@ -314,9 +314,7 @@ impl AppRJ {
         for parser in parsers.iter().filter(|parser| !parser.is_empty()) {
             let address = Url::parse(parser).context("AppRJ 解析前缀地址无效")?;
             validate_url(&address)?;
-            if address.origin() != self.root.origin() {
-                bail!("AppRJ 外部解析协议尚未原生实现；拒绝远程解析兜底");
-            }
+            let parser_origin = address.origin();
             let timestamp = Self::timestamp()?;
             // These source-owned prefixes deliberately append the original query bytes verbatim.
             let raw = format!(
@@ -325,8 +323,8 @@ impl AppRJ {
             );
             let address = Url::parse(&raw).context("AppRJ 解析请求地址无效")?;
             validate_url(&address)?;
-            if address.origin() != self.root.origin() {
-                bail!("AppRJ 拼接后的解析地址跨域；拒绝远程解析兜底");
+            if address.origin() != parser_origin {
+                bail!("AppRJ 拼接后的解析地址跨源；拒绝请求");
             }
             let inherited = std::mem::replace(&mut request.headers, json!({}));
             let response = request

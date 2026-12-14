@@ -426,6 +426,12 @@ async fn apprj_checks_only_reached_parsers_after_source_success() {
 async fn apprj_checks_only_reached_parsers_after_source_intermediate() {
     let f = Fixture::new().await;
     let foreign = Fixture::new().await;
+    let mut site = f.site();
+    site["header"] = json!({
+        "Authorization":"Bearer fixture-private",
+        "Cookie":"fixture=private",
+        "X-Private":"private"
+    });
     let payload = json!({
         "parsers":[
             format!("{}/app/parser/first?url=", f.base),
@@ -438,28 +444,44 @@ async fn apprj_checks_only_reached_parsers_after_source_intermediate() {
         "apprj:{}",
         URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload).unwrap())
     );
-    let err = f
-        .call(&f.site(), "player", json!({"id":id}))
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("外部解析"));
+    let result = f.call(&site, "player", json!({"id":id})).await.unwrap();
+    assert_eq!(result["url"], RESOLVED);
     assert_eq!(f.recorded().len(), 1);
-    assert!(foreign.recorded().is_empty());
+    let calls = foreign.recorded();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].method, Method::GET);
+    for name in ["authorization", "cookie", "x-private", "referer"] {
+        assert!(
+            !calls[0].headers.contains_key(name),
+            "external parser received {name}"
+        );
+    }
 }
 
 #[tokio::test]
-async fn apprj_rejects_external_or_invalid_parsers_without_fallback_requests() {
+async fn apprj_accepts_external_parser_and_rejects_invalid_media_urls() {
     let f = Fixture::new().await;
-    let id = f.episode("external", 0).await;
-    let before = f.recorded().len();
-    assert!(
-        f.call(&f.site(), "player", json!({"id":id}))
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("外部解析")
+    let foreign = Fixture::new().await;
+    let payload = json!({
+        "parsers":[format!("{}/app/parser/second?url=", foreign.base)],
+        "url":"opaque",
+        "ua":"fixture-agent",
+        "title":"外部解析",
+        "nid":"1"
+    });
+    let id = format!(
+        "apprj:{}",
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload).unwrap())
     );
-    assert_eq!(f.recorded().len(), before);
+    let result = f.call(&f.site(), "player", json!({"id":id})).await.unwrap();
+    assert_eq!(result["url"], RESOLVED);
+    assert!(
+        f.recorded()
+            .iter()
+            .all(|call| !call.uri.starts_with("/app/parser/"))
+    );
+    assert_eq!(foreign.recorded().len(), 1);
+
     let id = f.episode("bad-parser", 0).await;
     assert!(f.call(&f.site(), "player", json!({"id":id})).await.is_err());
 }
