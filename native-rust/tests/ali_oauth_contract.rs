@@ -11,12 +11,17 @@ use crayon_core::{accounts::ali_oauth::AliOauth, storage::Store};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU16, Ordering},
+    },
     time::Duration,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 use url::Url;
+
+static NEXT_CALLBACK_PORT: AtomicU16 = AtomicU16::new(30_000);
 
 #[derive(Clone)]
 struct Call {
@@ -47,9 +52,15 @@ impl Fixture {
     async fn untrusted(delay: Duration, status: StatusCode, omit_refresh: bool) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(folder.path()).unwrap());
-        let callback = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = callback.local_addr().unwrap().port();
-        drop(callback);
+        // Assign unique callback ports because tests run concurrently and a released `:0` port
+        // can be reused before the OAuth listener binds it.
+        let port = loop {
+            let candidate = NEXT_CALLBACK_PORT.fetch_add(1, Ordering::Relaxed);
+            if let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", candidate)) {
+                drop(listener);
+                break candidate;
+            }
+        };
         let redirect = format!("http://127.0.0.1:{port}/oauth/callback");
         store.write("cloud-accounts",&json!({"ali":{"accountScope":"30df3ce9-f009-448d-a926-cc16ed69e7d6","clientId":"own-client","redirectUri":redirect,"refreshToken":"user-refresh","openRefreshToken":"open-refresh","custom":"keep"},"quark":{"cookie":"other-account"}})).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

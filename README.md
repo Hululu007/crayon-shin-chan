@@ -4,7 +4,7 @@
 
 Windows 影视聚合客户端，支持 TVBox 配置订阅。当前实现采用 **Rust 原生核心 → Rust / Dioxus 业务界面 → 播放器 bridge / WebGL 执行层**：网络、订阅、存储、源协议、弹幕调度和超分策略由 Rust 负责，JavaScript 仅用于内置播放器及其渲染执行。运行时不启动 Java、Node、Python、外部播放器或通用远程解析器。
 
-**当前正式版本为 v0.1.16（2026-12-13 发布）。** [GitHub v0.1.16 Release](https://github.com/byqianye/crayon-shin-chan/releases/tag/v0.1.16) 提供 Windows x64 Rust 便携 ZIP；该 ZIP 的 SHA256 为 `63ab9f7e5509ec135d480e34dbafe912e8831650c6b114cc508c0fd3e0680e10`。全量 Rust 重构仍在进行；适配器注册、契约测试通过或解析出媒体地址，都不等于全部源、全部协议分支和真实播放通过。当前代码、可重复验证方式与剩余边界见下文及 [Rust 实现文档](native-rust/README.md)。
+**当前正式版本为 v0.2.0（2026-12-14 发布）。** [GitHub v0.2.0 Release](https://github.com/byqianye/crayon-shin-chan/releases/tag/v0.2.0) 提供 Windows x64 Rust 便携 ZIP；该 ZIP 的 SHA256 为 `43d85db92c4e0308e3d6c7310b5aaa9b0866060a6463ebbbfc9c3bbe8248a514`。全量 Rust 重构仍在进行；适配器注册、契约测试通过或解析出媒体地址，都不等于全部源、全部协议分支和真实播放通过。当前代码、可重复验证方式与剩余边界见下文及 [Rust 实现文档](native-rust/README.md)。
 
 项目源自 [hgtuj5688/tvbox-desktop](https://github.com/hgtuj5688/tvbox-desktop)（MIT）。名称仅作项目代号，与《蜡笔小新》版权方无关。软件不提供、不托管影视内容，请使用合法、可信且获授权的来源。
 
@@ -37,7 +37,7 @@ Windows 影视聚合客户端，支持 TVBox 配置订阅。当前实现采用 *
 
 ## 获取、运行与迁移
 
-从 [v0.1.16 正式发布页](https://github.com/byqianye/crayon-shin-chan/releases/tag/v0.1.16) 下载 Windows x64 Rust 便携 ZIP，并用随包 `SHA256SUMS-rust.txt` 核验。当前 ZIP 的 SHA256 为 `63ab9f7e5509ec135d480e34dbafe912e8831650c6b114cc508c0fd3e0680e10`。运行需要系统已安装 WebView2 Runtime；该 ZIP 不是安装器，Rust 原生安装、卸载、代码签名和自动更新流程尚未完成。v0.1.13 是包含旧 Spider 运行时的历史包。
+从 [v0.2.0 正式发布页](https://github.com/byqianye/crayon-shin-chan/releases/tag/v0.2.0) 下载 Windows x64 Rust 便携 ZIP，并用随包 `SHA256SUMS-rust.txt` 核验。当前 ZIP 的 SHA256 为 `43d85db92c4e0308e3d6c7310b5aaa9b0866060a6463ebbbfc9c3bbe8248a514`。运行需要系统已安装 WebView2 Runtime；该 ZIP 不是安装器，Rust 原生安装、卸载、代码签名和自动更新流程尚未完成。v0.1.13 是包含旧 Spider 运行时的历史包。
 
 当前代码可在 Windows 原生构建环境中通过 [开发命令](#开发与验证) 运行。已有与目标提交对应、校验通过的 Rust portable 目录时，可手工部署：
 
@@ -57,7 +57,7 @@ Windows 影视聚合客户端，支持 TVBox 配置订阅。当前实现采用 *
 
 ## 首次配置与使用
 
-v0.1.16 改进了分类结果的渐进展示、直播频道全局搜索和分页、影视源健康度与缓存信息展示，并降低了长标题模糊去重的临时内存开销。旧 Electron / JVM 对照代码中的 Store、AI 请求与 Spider 宿主生命周期修复属于源码维护，不是 Rust portable 的运行时依赖。
+v0.2.0 改进了配置源并发同步、请求体安全限制、影视界面无障碍语义和 AppRJ 跨源解析隔离。旧 Electron / JVM 对照代码中的 Store、AI 请求与 Spider 宿主生命周期修复属于源码维护，不是 Rust portable 的运行时依赖。
 
 1. 空数据目录首次启动会添加内置公开采集订阅和肥猫订阅并尝试同步；已有订阅、已删除记录及同步缓存有各自的保留规则。可在配置源管理页导入自己的 TVBox URL、本地 JSON 或多仓配置。内置订阅是快照，不承诺上游可用。
 2. 在「影视源」页检查启停状态、筛选、健康度、缓存信息并测试站点，再进行搜索、详情与播放。适配器识别、连通性或浅探测通过不等于影片可播；失败行会保留，便于定位具体阶段。
@@ -120,7 +120,7 @@ cargo xtask run --data-dir target/dev-data
 
 `TVBox.cmd` / `TVBox-dev.cmd` 直接进入 Cargo；`TVBox-built.cmd` 仅启动已有 debug Rust 程序。开发与验收使用独立数据目录；最后一次无桌面构建可能覆盖同名 exe，UI 验收前重新构建 desktop。更多工具、WebView2 夹具、便携打包和版本校验命令见 [构建与验证](native-rust/README.md#构建与验证)。
 
-v0.1.14 缺陷修复后的历史本机门禁（2026-12-06）：desktop workspace 全 targets 75 套、1,271 项通过，core 74 套、1,169 项通过，均为 0 失败、5 项既有公网诊断显式忽略。6 项搜索 UI、6 项网盘目录 / 下载 UI 和 50 项 xtask 回归均通过，已包含在全量结果内。健康 HTTP 代理长流持续约 125 秒，跨过旧的 120 秒请求总时限。当前 v0.1.16 验证记录见 [Rust 实现文档](native-rust/README.md#v0116-本机验证记录2026-12-13)。
+v0.1.14 缺陷修复后的历史本机门禁（2026-12-06）：desktop workspace 全 targets 75 套、1,271 项通过，core 74 套、1,169 项通过，均为 0 失败、5 项既有公网诊断显式忽略。6 项搜索 UI、6 项网盘目录 / 下载 UI 和 50 项 xtask 回归均通过，已包含在全量结果内。健康 HTTP 代理长流持续约 125 秒，跨过旧的 120 秒请求总时限。当前 v0.2.0 验证记录见 [Rust 实现文档](native-rust/README.md#v020-本机验证记录2026-12-14)。
 
 最终源码的两配置格式 / 严格 Clippy、26 项内嵌资产和发布版本校验通过；真实 WebView2 的跨段 FLV、回跳、暂停、历史续播、超分回执与 DASH revision 回归通过。
 

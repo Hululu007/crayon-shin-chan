@@ -1,5 +1,5 @@
 @echo off
-title TVBox Rust 0.1.16 - Built
+title TVBox Rust 0.2.0 - Built
 cd /d "%~dp0"
 if not exist "%~dp0native-rust\target\debug\crayon-rust.exe" (
   echo [TVBox] Rust desktop executable not found.
